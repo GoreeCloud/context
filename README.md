@@ -10,6 +10,8 @@ See [roadmap](docs/ROADMAP.md), [planned features](docs/PLANNED%20FEATURES.md), 
 
 License: [Apache-2.0](LICENSE). Third-party components will require separate provenance and compatibility checks.
 
-Document revision: rev.2 | Edition: 0.1.0 planning | Last edited: 2026-12-21T16:42:39+00:00
+Document revision: rev.3 | Edition: 0.1.0 planning | Last edited: 2026-12-21T16:50:13+00:00
 
 Development fixture: run `go run ./cmd/gc-context compile-fixture < examples/compile-fixture.json` with Go 1.24+. Trusted synthetic input only; no live integrations. See [foundation](docs/FOUNDATION.md).
+
+Resolved fixture: `go run ./cmd/gc-context compile-resolved-fixture < examples/resolved-fixture.json`. Operator-supplied synthetic catalog only; no real agent authentication. See [foundation](docs/FOUNDATION.md).
