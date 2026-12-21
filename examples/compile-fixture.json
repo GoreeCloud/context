@@ -1,0 +1,48 @@
+{
+  "policy": {
+    "workspace": "demo",
+    "project": "example",
+    "allowed_sources": [
+      "docs",
+      "repo"
+    ],
+    "required": [
+      {
+        "source": "docs",
+        "id": "directive",
+        "revision": "r1"
+      }
+    ],
+    "external": false,
+    "content_budget": 64
+  },
+  "records": [
+    {
+      "source": "docs",
+      "id": "directive",
+      "revision": "r1",
+      "workspace": "demo",
+      "project": "example",
+      "kind": "instruction",
+      "content": "Preserve mandatory requirements."
+    },
+    {
+      "source": "repo",
+      "id": "checkpoint",
+      "revision": "r2",
+      "workspace": "demo",
+      "project": "example",
+      "kind": "checkpoint",
+      "content": "Tests passed in fixture."
+    },
+    {
+      "source": "repo",
+      "id": "restricted",
+      "revision": "r1",
+      "workspace": "other",
+      "project": "example",
+      "kind": "knowledge",
+      "content": "Excluded synthetic record."
+    }
+  ]
+}
