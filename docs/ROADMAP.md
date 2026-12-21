@@ -1,0 +1,16 @@
+# Roadmap
+
+1. Governance and reuse review: existing intelligence and integration contracts, scoped data model, threat model.
+2. Core service: storage, authorization, source registry, API and CLI.
+3. Knowledge: source-attributed hybrid search, document revisions and federated connectors.
+4. Memory and instruction resolution: approval, correction, deletion, export, conflict handling.
+5. Compatible AI bridge: supported external integrations and native AI consumer.
+6. Compiler: budgeted retrieval, mandatory-text preservation, incremental context and benchmarks.
+7. Continuity: resumable checkpoints, portable handoffs, decision evidence.
+8. Advanced knowledge relationships, historical views and scoped portability.
+9. Console, mobile, desktop and SDK qualification.
+10. Release: protected review, CI, security, accessibility, recovery and interoperability.
+
+No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
+
+Document revision: rev.1 | Edition: 0.1.0 planning | Last edited: 2026-12-21T16:32:18+00:00
