@@ -2,7 +2,7 @@
 
 No production software functionality is verified. The repository was initialized with a README and Apache-2.0 LICENSE; this documentation change establishes planning only. No server, connector, compiler, CLI, MCP endpoint, user interface, deployment or performance result is claimed. Future entries must identify exact revision, platform, test and limitations.
 
-Document revision: rev.5 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:33:46+00:00
+Document revision: rev.6 | Edition: 0.1.0 planning | Last edited: 2026-12-22T09:15:35+00:00
 
 Development branch: offline Go compiler and fixture CLI, exact required pins, workspace/project and source filtering, external allow flags, deterministic ordering and byte budget. VPS Go 1.27.5 vet/build and all fixture tests passed; compiler coverage 85.0%, CLI 78.9%. No live authorization or model tokens measured.
 
@@ -10,4 +10,4 @@ Offline resolver validates exact principal/destination/workspace/project grant, 
 
 Offline library components with synthetic tests: signed catalog, request and acquisition verification; durable replay ledger (Linux); encrypted snapshot store; bounded source acquisition; instruction-authority resolution with platform binding; and a gateway that authorizes before reading. No live source, identity provider, key service or real data has been used.
 
-Offline library components with synthetic tests: read-only OpenCloud backend, and catalog issuance from a signed instruction classification. The backend has not been run against a live server.
+Offline library components with synthetic tests: read-only OpenCloud backend, and catalog issuance from a signed instruction classification. The backend and the full signed pipeline have passed one live test with synthetic files.
