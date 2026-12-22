@@ -163,3 +163,15 @@ func TestNextChange(t *testing.T) {
 		t.Fatalf("unexpected pending change %d", n)
 	}
 }
+
+// Without a required topic, only the topic check can refuse this.
+func TestSupersessionStaysInItsTopic(t *testing.T) {
+	a := clause("a", Instructions, "storage", "a", q)
+	b := clause("b", Instructions, "security", "b", q)
+	b.Founder, b.EffectiveAt, b.Supersedes = true, 900, []compiler.Ref{a.Ref}
+	m := manifest(a, b)
+	m.RequiredTopics = nil
+	if r, e := Resolve(m, q, now); e == nil {
+		t.Fatalf("%+v", r)
+	}
+}

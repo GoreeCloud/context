@@ -139,6 +139,17 @@ func Init(dir, wrapping string, c Config, now time.Time) (*Home, error) {
 			return nil, errors.New("invalid path")
 		}
 	}
+	if c.Source, e = filepath.EvalSymlinks(c.Source); e != nil {
+		return nil, errors.New("the source folder does not exist")
+	}
+	// Compare real locations, so an alias cannot hide one inside another.
+	for _, p := range []*string{&dir, &wrapping} {
+		parent, e := filepath.EvalSymlinks(filepath.Dir(*p))
+		if e != nil {
+			return nil, errors.New("the home and the wrapping key each need an existing parent folder")
+		}
+		*p = filepath.Join(parent, filepath.Base(*p))
+	}
 	c.Version = 1
 	if inside(dir, wrapping) || inside(dir, c.Source) || inside(c.Source, dir) || inside(c.Source, wrapping) {
 		return nil, errors.New("keep the home, the wrapping key and the source folder separate")

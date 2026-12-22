@@ -111,20 +111,26 @@ func TestInitRefusals(t *testing.T) {
 		t.Fatal(e)
 	}
 	n := func(s string) string { return filepath.Join(r.base, s) }
+	if e := errors.Join(os.Symlink(r.files, n("alias")), os.Mkdir(n("f/k"), 0700), os.Symlink(r.base, n("up"))); e != nil {
+		t.Fatal(e)
+	}
 	for name, c := range map[string]struct {
 		home, wrap, src string
 		edit            func(*Config)
 	}{
-		"existing home":        {home: n("h"), wrap: n("w2")},
-		"existing key file":    {home: n("h2"), wrap: r.wrap},
-		"key inside home":      {home: n("h3"), wrap: n("h3/w")},
-		"key inside source":    {home: n("h3"), wrap: n("f/w")},
-		"source inside home":   {home: n("h3"), wrap: n("w3"), src: n("h3/f")},
-		"home inside source":   {home: n("f/h"), wrap: n("w3")},
-		"key in shared folder": {home: n("h4"), wrap: n("shared/w")},
-		"missing source":       {home: n("h5"), wrap: n("w5"), src: n("none")},
-		"no home":              {wrap: n("w6")},
-		"bad workspace":        {home: n("h7"), wrap: n("w7"), edit: func(c *Config) { c.Principal = "a b" }},
+		"existing home":           {home: n("h"), wrap: n("w2")},
+		"existing key file":       {home: n("h2"), wrap: r.wrap},
+		"home in source by alias": {home: n("alias/h8"), wrap: n("w8")},
+		"key in source by alias":  {home: n("h9"), wrap: n("alias/k/w9")},
+		"source alias to parent":  {home: n("h10"), wrap: n("w10"), src: n("up")},
+		"key inside home":         {home: n("h3"), wrap: n("h3/w")},
+		"key inside source":       {home: n("h3"), wrap: n("f/w")},
+		"source inside home":      {home: n("h3"), wrap: n("w3"), src: n("h3/f")},
+		"home inside source":      {home: n("f/h"), wrap: n("w3")},
+		"key in shared folder":    {home: n("h4"), wrap: n("shared/w")},
+		"missing source":          {home: n("h5"), wrap: n("w5"), src: n("none")},
+		"no home":                 {wrap: n("w6")},
+		"bad workspace":           {home: n("h7"), wrap: n("w7"), edit: func(c *Config) { c.Principal = "a b" }},
 	} {
 		cfg := r.config()
 		if c.src != "" {
@@ -140,8 +146,10 @@ func TestInitRefusals(t *testing.T) {
 		}
 		want := ""
 		switch name {
-		case "key inside home", "key inside source", "source inside home", "home inside source":
+		case "key inside source", "home inside source", "home in source by alias", "key in source by alias", "source alias to parent":
 			want = "separate"
+		case "key inside home":
+			want = "parent folder"
 		case "key in shared folder":
 			want = "must be private"
 		}

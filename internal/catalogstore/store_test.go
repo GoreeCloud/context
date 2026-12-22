@@ -73,3 +73,44 @@ func TestSymlink(t *testing.T) {
 		t.Fatal("symlink accepted")
 	}
 }
+
+// The envelope is valid, so only the file checks can refuse it.
+func TestFileChecks(t *testing.T) {
+	d := t.TempDir()
+	if e := os.Chmod(d, 0700); e != nil {
+		t.Fatal(e)
+	}
+	_, key, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	a, e := trust.SignCatalog(key, []byte(`{"example":1}`))
+	if e != nil {
+		t.Fatal(e)
+	}
+	digest, path := trust.Digest(a.Payload), filepath.Join(d, "catalog.json")
+	if e = Save(d, a); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chmod(path, 0644); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = Load(d, digest); e == nil {
+		t.Fatal("shared file accepted")
+	}
+	if e = os.Chmod(path, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = Load(d, digest); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Rename(path, filepath.Join(d, "moved")); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink(filepath.Join(d, "moved"), path); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = Load(d, digest); e == nil {
+		t.Fatal("symlink accepted")
+	}
+}
