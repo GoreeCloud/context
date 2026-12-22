@@ -359,9 +359,9 @@ func (s stalled) Write([]byte) (int, error) {
 }
 
 func TestStalledClientCannotKeepTheServer(t *testing.T) {
-	defer func(d time.Duration) { drain = d }(drain)
-	drain = 50 * time.Millisecond
 	var n atomic.Int32
+	s := server(&n, nil)
+	s.drain = 50 * time.Millisecond
 	finish := func(name string, done chan error) {
 		t.Helper()
 		select {
@@ -375,7 +375,7 @@ func TestStalledClientCannotKeepTheServer(t *testing.T) {
 	}
 	serve := func(ctx context.Context, in io.Reader, out stalled) chan error {
 		done := make(chan error, 1)
-		go func() { done <- server(&n, nil).Serve(ctx, in, out) }()
+		go func() { done <- s.Serve(ctx, in, out) }()
 		<-out.entered
 		return done
 	}

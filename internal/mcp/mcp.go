@@ -28,6 +28,9 @@ const (
 	maxLine     = 256 * 1024
 	maxParallel = 4
 	cacheMillis = 3600000
+	// defaultDrain is how long accepted calls may take to finish after the
+	// input closes.
+	defaultDrain = 5 * time.Second
 
 	metaPrefix = "io.modelcontextprotocol/"
 
@@ -38,9 +41,6 @@ const (
 	codeInternal    = -32603
 	codeUnsupported = -32022
 )
-
-// drain is how long accepted calls may take to finish after the input closes.
-var drain = 5 * time.Second
 
 // Result is what a tool returns. A failed call is a normal result with IsError
 // set, so the model can read why.
@@ -61,6 +61,8 @@ type Server struct {
 	Name, Version, Instructions string
 	Tools                       []Tool
 	PerMinute                   int // Limit on tool calls, for the whole process.
+
+	drain time.Duration // Zero means defaultDrain. Tests shorten it.
 }
 
 type rpcError struct {
@@ -144,6 +146,10 @@ func (c *conn) loop(ctx context.Context, in io.Reader) error {
 				continue
 			}
 			// Input closed: let calls already accepted finish, briefly.
+			drain := c.s.drain
+			if drain == 0 {
+				drain = defaultDrain
+			}
 			done := make(chan struct{})
 			go func() { c.wg.Wait(); close(done) }()
 			select {
