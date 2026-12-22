@@ -298,11 +298,48 @@ func TestKeyRequests(t *testing.T) {
 	if got, e := LoadKeyRequest(path); e != nil || string(got.Payload) != string(q.Payload) {
 		t.Fatal(e)
 	}
-	for _, bad := range []string{"", "{}x", strings.Repeat(" ", maxKeyRequest+1)} {
+	for _, bad := range []string{"", "{}x", string(raw) + strings.Repeat(" ", maxKeyRequest)} {
 		f.must(os.WriteFile(path, []byte(bad), 0644))
 		if _, e := LoadKeyRequest(path); e == nil {
 			t.Fatal("loaded a bad request")
 		}
+	}
+}
+
+// Someone in the wrong folder is told so, and nothing happens.
+func TestWrongFolder(t *testing.T) {
+	r := setup(t) // Not split.
+	f := split(t)
+	f.start()
+	f.must(f.a.issue())
+	pub, key, e := ed25519.GenerateKey(rand.Reader)
+	f.must(e)
+	raw, _ := json.Marshal(keyRequest{Audience: audience, Role: keystore.Agent, Public: pub})
+	q, e := trust.SignKeyRequest(key, raw)
+	f.must(e)
+	root := f.open("root")
+	s, e := r.h.store(agentDuty, r.agent)
+	f.must(e)
+	spare, e := s.Generate(keystore.Agent)
+	f.must(e)
+	for name, c := range map[string]struct {
+		want string
+		do   func() error
+	}{
+		"approve before a split": {"only the root's own folder", func() error { _, e := r.h.Approve(r.keys, keystore.Agent, q, time.Now()); return e }},
+		"forget before a split":  {"own folder", func() error { return r.h.Forget(ctx, r.keys, keystore.Agent, keystore.ID(spare)) }},
+		"newkey before a split":  {"own folder", func() error { _, e := r.h.NewKey(r.keys, keystore.Agent); return e }},
+		"root rotates the agent": {"another account", func() error { _, e := root.Rotate(f.a.keys("root"), keystore.Agent, time.Now()); return e }},
+		"root asks for status":   {"service's folder", func() error { _, e := root.Status(time.Now()); return e }},
+		"root serves":            {"belongs to the root", func() error { return root.Serve(ctx, time.Now, nil) }},
+		"agent rotates":          {"not in this folder", func() error { _, e := f.open("agent").Rotate(f.a.keys("agent"), keystore.Agent, time.Now()); return e }},
+	} {
+		if e := c.do(); e == nil || !strings.Contains(e.Error(), c.want) {
+			t.Errorf("%s: %v", name, e)
+		}
+	}
+	if _, e := s.Signer(keystore.Agent, keystore.ID(spare)); e != nil {
+		t.Fatal("a refused forget deleted the key")
 	}
 }
 

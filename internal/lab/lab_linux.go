@@ -143,6 +143,9 @@ func (h *Home) storeDir(d duty) string { return filepath.Join(h.sub("keys"), str
 
 // store unlocks one duty's keys. No other duty's keys can be read with it.
 func (h *Home) store(d duty, file string) (*keystore.Store, error) {
+	if _, e := os.Lstat(h.storeDir(d)); os.IsNotExist(e) {
+		return nil, fmt.Errorf("the %s keys are not in this folder; use the folder that holds them", d)
+	}
 	raw, e := readPrivate(file, 128)
 	if e != nil {
 		return nil, fmt.Errorf("the %s key file is missing, or it is not a private file in a private folder", d)
@@ -150,9 +153,6 @@ func (h *Home) store(d duty, file string) (*keystore.Store, error) {
 	k, e := hex.DecodeString(strings.TrimSpace(string(raw)))
 	if e != nil {
 		return nil, fmt.Errorf("the %s key file is not valid", d)
-	}
-	if _, e = os.Lstat(h.storeDir(d)); os.IsNotExist(e) {
-		return nil, fmt.Errorf("the %s keys are not in this folder; use the folder that holds them", d)
 	}
 	s, e := keystore.Open(h.storeDir(d), k)
 	if e != nil {
