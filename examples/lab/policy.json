@@ -1,0 +1,12 @@
+{
+  "files": [
+    {"id": "rule", "path": "rule.md", "kind": "instruction", "tier": "instructions", "topic": "storage", "value": "local", "external_allowed": true},
+    {"id": "preference", "path": "preference.md", "kind": "instruction", "tier": "preferences", "topic": "storage", "value": "anywhere"},
+    {"id": "status", "path": "status.md", "kind": "knowledge"}
+  ],
+  "required_topics": ["storage"],
+  "grants": [
+    {"destination": "local", "max_budget": 4096, "files": ["rule", "preference", "status"]},
+    {"destination": "cloud", "external": true, "max_budget": 4096, "files": ["rule"]}
+  ]
+}

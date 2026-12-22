@@ -13,7 +13,7 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.6 | Edition: 0.1.0 planning | Last edited: 2026-12-22T09:45:05+00:00
+Document revision: rev.7 | Edition: 0.1.0 planning | Last edited: 2026-12-22T10:06:38+00:00
 
 Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
 
@@ -23,4 +23,6 @@ Later checkpoints: offline trust, storage, acquisition, authority and gateway pr
 
 OpenCloud read backend and signed classification prototypes added. Live qualification passed on 2026-12-22.
 
-Key lifecycle and current-catalog prototypes added. Next: a small local service and command-line tool that use these parts, then delivery and renewal.
+Key lifecycle and current-catalog prototypes added.
+
+Lab service and commands added. Next: an MCP interface over the same checks, then separate accounts for issuing, refreshing and serving.

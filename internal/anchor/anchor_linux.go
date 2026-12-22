@@ -341,8 +341,8 @@ func scopeID(s Scope) string {
 }
 
 // accept verifies a head, refuses anything older than one already seen for the
-// scope, and records it before returning.
-func (a *Anchor) accept(env trust.Envelope, want Scope, now time.Time) (Head, ed25519.PublicKey, KeySet, error) {
+// scope, and with record set saves it before returning.
+func (a *Anchor) accept(env trust.Envelope, want Scope, now time.Time, record bool) (Head, ed25519.PublicKey, KeySet, error) {
 	fail := func() (Head, ed25519.PublicKey, KeySet, error) { return Head{}, nil, KeySet{}, ErrUntrusted }
 	unlock, e := statefile.Lock(a.dir, lockName)
 	if e != nil {
@@ -378,10 +378,19 @@ func (a *Anchor) accept(env trust.Envelope, want Scope, now time.Time) (Head, ed
 		return fail()
 	}
 	st.Heads[id] = mark{KeySetVersion: h.KeySetVersion, Sequence: h.Sequence, Digest: digest}
-	if a.save(st, false) != nil {
+	if record && a.save(st, false) != nil {
 		return fail()
 	}
 	return h, signer, k, nil
+}
+
+// Check reports whether a head would be accepted now, without recording it.
+func (a *Anchor) Check(head trust.Envelope, want Scope, now time.Time) error {
+	if a == nil || now.IsZero() {
+		return ErrUntrusted
+	}
+	_, _, _, e := a.accept(head, want, now, false)
+	return e
 }
 
 // Verifier builds a request verifier from current keys and the current head. A
@@ -390,7 +399,7 @@ func (a *Anchor) Verifier(head trust.Envelope, want Scope, request trust.Envelop
 	if a == nil || now.IsZero() {
 		return nil, ErrUntrusted
 	}
-	h, catalogKey, k, e := a.accept(head, want, now)
+	h, catalogKey, k, e := a.accept(head, want, now, true)
 	if e != nil {
 		return nil, ErrUntrusted
 	}

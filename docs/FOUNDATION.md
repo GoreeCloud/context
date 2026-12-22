@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.7 | Edition: 0.1.0 development | Last edited: 2026-12-22T09:45:05+00:00
+Document revision: rev.8 | Edition: 0.1.0 development | Last edited: 2026-12-22T10:06:38+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -100,3 +100,17 @@ Live result, 2026-12-22, OpenCloud 9.1.1: both shared files were readable by pat
 - Restoring an old copy of the state directory is not detected.
 - Deleting a key file does not erase disk or backup copies.
 - Supplying the wrapping key, delivering these documents and scheduling rotation are not built.
+
+## Lab checkpoint (Linux)
+
+`lab` joins the packages on one machine. `gc-context lab demo` runs the full lifecycle and checks each step.
+
+- **Separation:** the service uses public keys and published documents only. It never opens the key store, and a test runs it with the private keys deleted.
+- **Access:** a Unix socket with mode 0600 inside a private folder. The service has no TCP listener. Requests must still be signed.
+- **Publishing:** catalog, head and source list are replaced together as one file, so a reader never sees a mixed set.
+- **Classification:** the operator's policy file says what each file is. File content never does.
+- **Refusals:** the agent gets the same answer for every refused request. The operator commands explain the problem.
+
+`localsource` reads one local folder. Paths and symlinks cannot leave it, and the revision comes from the content.
+
+Limits: every key, including the root key, is in one store, so this layout is not for real data. Any process running as the same user can read it. One agent and one source per home. No OpenCloud source, MCP, REST API for other machines, or automatic start.

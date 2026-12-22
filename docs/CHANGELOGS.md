@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.8 | Edition: 0.1.0 planning | Last edited: 2026-12-22T09:45:05+00:00
+Document revision: rev.9 | Edition: 0.1.0 planning | Last edited: 2026-12-22T10:06:38+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -22,3 +22,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-22: live test passed against OpenCloud 9.1.1 with synthetic files. Added an opt-in live test of the full signed pipeline. No release.
 
 2026-12-22: encrypted signing-key store, root-signed key set with rotation and revocation, and a rollback-protected pointer to the current catalog. The replay ledger now uses the shared private-file code, which also checks file ownership. No release.
+
+2026-12-22: single-machine lab: commands to create keys, approve files, serve, ask, rotate and retire, and a self-checking demo that CI also runs. The service uses a private Unix socket and opens no network port. No release.
