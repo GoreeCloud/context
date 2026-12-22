@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.8 | Edition: 0.1.0 development | Last edited: 2026-12-22T10:06:38+00:00
+Document revision: rev.9 | Edition: 0.1.0 development | Last edited: 2026-12-22T12:12:39+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -113,4 +113,21 @@ Live result, 2026-12-22, OpenCloud 9.1.1: both shared files were readable by pat
 
 `localsource` reads one local folder. Paths and symlinks cannot leave it, and the revision comes from the content.
 
-Limits: every key, including the root key, is in one store, so this layout is not for real data. Any process running as the same user can read it. One agent and one source per home. No OpenCloud source, MCP, REST API for other machines, or automatic start.
+Limits: every key, including the root key, is in one store, so this layout is not for real data. Any process running as the same user can read it. One agent and one source per home. No OpenCloud source, REST API for other machines, or automatic start.
+
+## MCP checkpoint (Linux lab)
+
+`gc-context lab mcp` lets a local AI program ask for context through the Model Context Protocol, revision `2026-07-28`. The program starts it and talks over standard input and output.
+
+- **Same checks:** each call is signed as the lab's agent and judged by the running service. The MCP process makes no access decision and opens no port.
+- **One read-only tool:** `get_context`. Its only argument, `max_bytes`, can lower the limit but not raise it. The person who starts the process sets the destination; the AI program cannot change it.
+- **Stateless:** no handshake and no session. Every request must carry its version and capabilities. A good request never vouches for a later one.
+- **No older versions:** `initialize` and other versions get error `-32022`, which names the supported version.
+- **Answers:** a refusal has the same wording whatever the reason. A service that is not running, bad arguments and too many calls have their own messages.
+- **Limits:** 256 KiB per message, 4 calls at once, 60 calls a minute per process.
+
+`mcp` is written for this project with the Go standard library. It implements `server/discover`, `tools/list`, `tools/call` and cancellation. It has no HTTP transport, subscriptions, progress or logging. A manual test with the official MCP Go SDK client v1.9.1 also passed: it connected, listed the tool, got approved files and was refused where expected. One of the SDK's dependencies, a JSON library, could not be downloaded, so a small stand-in replaced it. No real AI program has been tested.
+
+The tool labels approved rules as instructions and everything else as information. That is advice to the model. It does not stop a model from following text inside a file.
+
+Limits: the process needs the lab's wrapping key file, which opens every lab key. A separate agent account must replace that before real data is used.

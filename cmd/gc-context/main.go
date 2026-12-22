@@ -58,7 +58,7 @@ func main() {
 	args := os.Args[1:]
 	var err error
 	if len(args) > 0 && args[0] == "lab" {
-		err = labCommand(args[1:], os.Stdout)
+		err = labCommand(args[1:], os.Stdin, os.Stdout)
 	} else {
 		err = run(args, os.Stdin, os.Stdout)
 	}

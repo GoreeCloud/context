@@ -15,19 +15,26 @@ import (
 
 var ErrInvalid = errors.New("invalid strict JSON")
 
-func Decode(raw []byte, out any) error {
+// Valid reports whether raw is one JSON document without duplicate names, deep
+// nesting or unpaired surrogates. Unknown fields are the caller's concern.
+func Valid(raw []byte) bool {
 	if !utf8.Valid(raw) || !validEscapes(raw) {
-		return ErrInvalid
+		return false
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.UseNumber()
 	if walk(d, 0) != nil {
+		return false
+	}
+	_, e := d.Token()
+	return e == io.EOF
+}
+
+func Decode(raw []byte, out any) error {
+	if !Valid(raw) {
 		return ErrInvalid
 	}
-	if _, e := d.Token(); e != io.EOF {
-		return ErrInvalid
-	}
-	d = json.NewDecoder(bytes.NewReader(raw))
+	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
 	if d.Decode(out) != nil {
 		return ErrInvalid

@@ -10,7 +10,7 @@ See [roadmap](docs/ROADMAP.md), [planned features](docs/PLANNED%20FEATURES.md), 
 
 License: [Apache-2.0](LICENSE). Third-party components will require separate provenance and compatibility checks.
 
-Document revision: rev.7 | Edition: 0.1.0 planning | Last edited: 2026-12-22T10:06:38+00:00
+Document revision: rev.8 | Edition: 0.1.0 planning | Last edited: 2026-12-22T12:12:39+00:00
 
 Development fixture: run `go run ./cmd/gc-context compile-fixture < examples/compile-fixture.json` with Go 1.24+. Trusted synthetic input only; no live integrations. See [foundation](docs/FOUNDATION.md).
 
@@ -21,3 +21,5 @@ Library packages under `internal/` add signed authorization, encrypted snapshots
 A read-only OpenCloud backend exists as a library. It has no default server. It has passed a read-only test against one live OpenCloud 9.1.1 server with synthetic files.
 
 To try the whole flow on one Linux machine with made-up files, run `go run ./cmd/gc-context lab demo`. See the [lab guide](docs/LAB.md).
+
+In the lab, a local AI program can ask for context through MCP `2026-07-28` with `gc-context lab mcp`. Programs that speak only older MCP versions get a clear error. See the [lab guide](docs/LAB.md).
