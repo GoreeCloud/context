@@ -13,7 +13,7 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.5 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:33:46+00:00
+Document revision: rev.6 | Edition: 0.1.0 planning | Last edited: 2026-12-22T09:45:05+00:00
 
 Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
 
@@ -21,4 +21,6 @@ Second checkpoint: offline source catalog, exact grants and content digest valid
 
 Later checkpoints: offline trust, storage, acquisition, authority and gateway prototypes. CTX-001 remains open for Identity and Mesh contracts, upstream review and MIPS qualification.
 
-OpenCloud read backend and signed classification prototypes added. Next: live qualification against a synthetic folder, then key and digest distribution.
+OpenCloud read backend and signed classification prototypes added. Live qualification passed on 2026-12-22.
+
+Key lifecycle and current-catalog prototypes added. Next: a small local service and command-line tool that use these parts, then delivery and renewal.
