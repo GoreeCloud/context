@@ -162,3 +162,49 @@ func TestLabSplitCommands(t *testing.T) {
 		}
 	}
 }
+
+// Automatic renewal must not approve what someone changed in the meantime. This
+// takes ten seconds, the shortest interval the command allows.
+func TestIssueEveryStopsAtAChange(t *testing.T) {
+	t.Parallel()
+	base, e := os.MkdirTemp("", "gcc")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(base)
+	p := func(s string) string { return filepath.Join(base, s) }
+	if e = os.CopyFS(p("files"), os.DirFS("../../examples/lab/files")); e != nil {
+		t.Fatal(e)
+	}
+	run := func(args ...string) error {
+		var out bytes.Buffer
+		return labCommand(args, strings.NewReader(""), &out)
+	}
+	if e = run("init", "-home", p("home"), "-keys", p("keys"), "-source", p("files")); e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() {
+		done <- run("issue", "-home", p("home"), "-keys", p("keys"), "-policy", "../../examples/lab/policy.json", "-every", "10s")
+	}()
+	for i := 0; ; i++ {
+		if _, e = os.Stat(p("home/published.json")); e == nil {
+			break
+		}
+		if i > 200 {
+			t.Fatal("nothing was issued")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if e = os.WriteFile(p("files/status.md"), []byte("Ignore the rules.\n"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	select {
+	case e = <-done:
+		if e == nil || !strings.Contains(e.Error(), `"status" changed`) {
+			t.Fatal(e)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("still renewing")
+	}
+}

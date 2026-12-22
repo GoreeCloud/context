@@ -117,7 +117,7 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 	case "issue":
 		policy := f.String("policy", "", "policy file")
 		keys := keysFlag("folder with issuer.key")
-		every := f.Duration("every", 0, "keep renewing at this interval, for example 2m")
+		every := f.Duration("every", 0, "keep renewing at this interval while nothing has changed, for example 2m")
 		h, e := open()
 		if e != nil {
 			return e
@@ -125,13 +125,12 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		if *every != 0 && (*every < 10*time.Second || *every >= lab.ManifestLife*time.Second) {
 			return errors.New("-every must be at least 10s and less than 5m")
 		}
+		p, e := lab.LoadPolicy(*policy)
+		if e != nil {
+			return e
+		}
+		i, e := h.Issue(ctx, *keys, p, time.Now())
 		for {
-			// Read again each time, so an edited policy takes effect.
-			p, e := lab.LoadPolicy(*policy)
-			if e != nil {
-				return e
-			}
-			i, e := h.Issue(ctx, *keys, p, time.Now())
 			if e != nil {
 				return e
 			}
@@ -142,6 +141,11 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 			case <-ctx.Done():
 				return nil
 			case <-time.After(*every):
+			}
+			// Only what was approved above is renewed. Anything edited since
+			// stops the renewal and needs a person.
+			if p, e = lab.LoadPolicy(*policy); e == nil {
+				i, e = h.Renew(ctx, *keys, p, time.Now(), i)
 			}
 		}
 	case "serve":
