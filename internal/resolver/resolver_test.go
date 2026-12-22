@@ -115,3 +115,11 @@ func TestPlatformBinding(t *testing.T) {
 		}
 	}
 }
+
+func TestPinMustBelongToItsSource(t *testing.T) {
+	c, q, s := fixture()
+	c.Sources = append(c.Sources, Source{ID: "mail", ValidUntil: 1200, Pins: []Pin{{Ref: compiler.Ref{Source: "docs", ID: "extra", Revision: "r1"}, Kind: "knowledge", SHA256: Hash("extra")}}})
+	if p, e := Compile(c, q, s, now); !errors.Is(e, ErrCatalog) || len(p.Entries) != 0 {
+		t.Fatalf("%+v %v", p, e)
+	}
+}

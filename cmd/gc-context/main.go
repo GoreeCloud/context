@@ -1,9 +1,11 @@
-// gc-context is an offline development fixture runner, not a network service.
+// gc-context runs offline development fixtures and, on Linux, a single-machine
+// lab. It opens no network port.
 package main
 
 import (
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
 	"github.com/GoreeCloud/context/internal/compiler"
 	"github.com/GoreeCloud/context/internal/resolver"
@@ -27,7 +29,7 @@ type resolvedInput struct {
 
 func run(args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 || (args[0] != "compile-fixture" && args[0] != "compile-resolved-fixture") {
-		return errors.New("usage: gc-context {compile-fixture|compile-resolved-fixture} < trusted-fixture.json")
+		return errors.New("usage: gc-context {compile-fixture|compile-resolved-fixture} < trusted-fixture.json, or gc-context lab")
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, maxInput+1))
 	if err != nil || len(raw) > maxInput {
@@ -53,7 +55,17 @@ func run(args []string, in io.Reader, out io.Writer) error {
 	return json.NewEncoder(out).Encode(result)
 }
 func main() {
-	if err := run(os.Args[1:], os.Stdin, os.Stdout); err != nil {
+	args := os.Args[1:]
+	var err error
+	if len(args) > 0 && args[0] == "lab" {
+		err = labCommand(args[1:], os.Stdout)
+	} else {
+		err = run(args, os.Stdin, os.Stdout)
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		return
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

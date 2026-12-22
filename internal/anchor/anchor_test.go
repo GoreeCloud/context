@@ -116,7 +116,7 @@ func (w *world) signHead(h Head, key string) trust.Envelope {
 	return e
 }
 func (w *world) accept(env trust.Envelope) error {
-	_, _, _, e := w.a.accept(env, scope, at(start))
+	_, _, _, e := w.a.accept(env, scope, at(start), true)
 	return e
 }
 
@@ -244,7 +244,7 @@ func TestExpiredKeySetStopsUseButCanRecover(t *testing.T) {
 	h := w.head(1, 1, "c")
 	h.IssuedAt, h.ExpiresAt = late-1, late+100
 	env := w.signHead(h, "catalog")
-	if _, _, _, e := w.a.accept(env, scope, at(late)); e == nil {
+	if _, _, _, e := w.a.accept(env, scope, at(late), true); e == nil {
 		t.Fatal("expired key set used")
 	}
 	if _, e := w.a.AuthorityKeys(at(late)); e == nil {
@@ -254,7 +254,7 @@ func TestExpiredKeySetStopsUseButCanRecover(t *testing.T) {
 	if e := w.a.Update(w.sign("root"), at(late)); e != nil {
 		t.Fatal(e)
 	}
-	if _, _, _, e := w.a.accept(env, scope, at(late)); e != nil {
+	if _, _, _, e := w.a.accept(env, scope, at(late), true); e != nil {
 		t.Fatal(e)
 	}
 }
@@ -344,7 +344,7 @@ func TestHeadCannotGoBackwards(t *testing.T) {
 	other := Scope{"w", "other", "linux"}
 	h := w.head(1, 1, "one")
 	h.Scope = other
-	if _, _, _, e := w.a.accept(w.signHead(h, "catalog"), other, at(start)); e != nil {
+	if _, _, _, e := w.a.accept(w.signHead(h, "catalog"), other, at(start), true); e != nil {
 		t.Fatal("scopes are not independent", e)
 	}
 }
@@ -600,5 +600,22 @@ func TestUpdateMustBeFresh(t *testing.T) {
 	}
 	if e := w.a.Update(s, at(start)); e != nil {
 		t.Fatal(e)
+	}
+}
+
+func TestCheckDoesNotRecord(t *testing.T) {
+	w := setup(t)
+	two := w.signHead(w.head(1, 2, "two"), "catalog")
+	if e := w.a.Check(two, scope, at(start)); e != nil {
+		t.Fatal(e)
+	}
+	if e := w.accept(w.signHead(w.head(1, 1, "one"), "catalog")); e != nil {
+		t.Fatal("check recorded the head", e)
+	}
+	if e := w.accept(two); e != nil {
+		t.Fatal(e)
+	}
+	if w.a.Check(w.signHead(w.head(1, 1, "one"), "catalog"), scope, at(start)) == nil {
+		t.Fatal("older head passed the check")
 	}
 }

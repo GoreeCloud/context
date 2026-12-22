@@ -157,3 +157,45 @@ func TestZeroVerifier(t *testing.T) {
 		t.Fatal("zero verifier accepted")
 	}
 }
+
+// Each case is correctly signed and fails exactly one binding or time check.
+func TestSignedButNotAcceptable(t *testing.T) {
+	refuse := func(t *testing.T, v *Verifier, c, r Envelope, s sample) {
+		t.Helper()
+		if p, e := v.Compile(c, r, s.snapshots, time.Unix(1000, 0)); e == nil || len(p.Entries) != 0 {
+			t.Fatal("accepted")
+		}
+		if _, e := v.Plan(c, r, time.Unix(1000, 0)); e == nil {
+			t.Fatal("planned")
+		}
+	}
+	t.Run("control", func(t *testing.T) {
+		s := fixture(t)
+		v, c, r := s.envelopes(t)
+		if _, e := v.Compile(c, r, s.snapshots, time.Unix(1000, 0)); e != nil {
+			t.Fatal(e)
+		}
+	})
+	t.Run("outdated catalog, current request", func(t *testing.T) {
+		s := fixture(t)
+		_, old, _ := s.envelopes(t)
+		s.c.IssuedAt++
+		v, _, r := s.envelopes(t)
+		refuse(t, v, old, r, s)
+	})
+	for name, edit := range map[string]func(*sample){
+		"catalog audience":         func(s *sample) { s.c.Audience = "other" },
+		"catalog not yet valid":    func(s *sample) { s.c.IssuedAt = 1001 },
+		"catalog lifetime":         func(s *sample) { s.c.ExpiresAt = s.c.IssuedAt + 3601 },
+		"request audience":         func(s *sample) { s.r.Audience = "other" },
+		"request outlives catalog": func(s *sample) { s.r.ExpiresAt = s.c.ExpiresAt + 1 },
+		"request lifetime":         func(s *sample) { s.r.IssuedAt = 850 - 1; s.r.ExpiresAt = 1150 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := fixture(t)
+			edit(&s)
+			v, c, r := s.envelopes(t)
+			refuse(t, v, c, r, s)
+		})
+	}
+}

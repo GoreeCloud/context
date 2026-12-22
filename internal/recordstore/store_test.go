@@ -99,3 +99,46 @@ func TestBounds(t *testing.T) {
 		t.Fatal("public dir")
 	}
 }
+
+func TestDigestAndFileChecks(t *testing.T) {
+	d := t.TempDir()
+	if e := os.Chmod(d, 0700); e != nil {
+		t.Fatal(e)
+	}
+	s, e := New(d, make([]byte, 32))
+	if e != nil {
+		t.Fatal(e)
+	}
+	scope := Scope{"w", "p", compiler.Ref{Source: "docs", ID: "one", Revision: "r1"}}
+	path, _, e := s.path(scope)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if s.Put(scope, "content", resolver.Hash("other")) == nil {
+		t.Fatal("content stored under another digest")
+	}
+	if _, e = os.Lstat(path); !os.IsNotExist(e) {
+		t.Fatal("refused write left a record")
+	}
+	if e = s.Put(scope, "content", resolver.Hash("content")); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Chmod(path, 0644); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Get(scope, resolver.Hash("content")); e == nil {
+		t.Fatal("shared record file accepted")
+	}
+	if e = os.Chmod(path, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Rename(path, path+".moved"); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Symlink(path+".moved", path); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.Get(scope, resolver.Hash("content")); e == nil {
+		t.Fatal("symlinked record accepted")
+	}
+}

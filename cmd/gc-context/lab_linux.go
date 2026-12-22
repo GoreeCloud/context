@@ -1,0 +1,164 @@
+//go:build linux
+
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/GoreeCloud/context/internal/keystore"
+	"github.com/GoreeCloud/context/internal/lab"
+)
+
+const labUsage = `usage: gc-context lab COMMAND [options]
+
+  demo      run every step once with made-up files, then delete them
+  init      create keys and trust state in a new home folder
+  issue     approve the source files by policy and publish a signed catalog
+  serve     answer requests on a private local socket (no network port)
+  ask       ask the running service as the lab's agent
+  rotate    add a new key for a role; the old one keeps working
+  retire    revoke and delete the older keys of a role
+  status    show key and catalog state
+
+Lab mode keeps every key on one machine. Do not use it for real family data.
+Run "gc-context lab COMMAND -h" for options.`
+
+func labCommand(args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New(labUsage)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	name := args[0]
+	f := flag.NewFlagSet("gc-context lab "+name, flag.ContinueOnError)
+	f.SetOutput(out)
+	home := f.String("home", "", "lab home folder")
+	wrapping := f.String("wrapping-key-file", "", "private key file kept outside the home folder")
+	show := func(v any) error {
+		e := json.NewEncoder(out)
+		e.SetIndent("", "  ")
+		return e.Encode(v)
+	}
+	parse := func() error {
+		if e := f.Parse(args[1:]); e != nil {
+			return e
+		}
+		if f.NArg() != 0 {
+			return errors.New("unexpected extra arguments")
+		}
+		return nil
+	}
+	open := func() (*lab.Home, error) {
+		if e := parse(); e != nil {
+			return nil, e
+		}
+		if *home == "" {
+			return nil, errors.New("-home is required")
+		}
+		return lab.Open(*home)
+	}
+	switch name {
+	case "demo":
+		if e := parse(); e != nil {
+			return e
+		}
+		return lab.Demo(ctx, out)
+	case "init":
+		c := lab.Config{}
+		f.StringVar(&c.Source, "source", "", "folder to read files from")
+		f.StringVar(&c.Workspace, "workspace", "lab", "workspace name")
+		f.StringVar(&c.Project, "project", "example", "project name")
+		f.StringVar(&c.Platform, "platform", "linux", "agent platform")
+		f.StringVar(&c.Principal, "agent", "lab-agent", "agent name")
+		if e := parse(); e != nil {
+			return e
+		}
+		if _, e := lab.Init(*home, *wrapping, c, time.Now()); e != nil {
+			return e
+		}
+		fmt.Fprintln(out, "Lab home created. Keep the wrapping key file safe; without it the keys cannot be used.")
+		return nil
+	case "issue":
+		policy := f.String("policy", "", "policy file")
+		every := f.Duration("every", 0, "keep renewing at this interval, for example 2m")
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		if *every != 0 && (*every < 10*time.Second || *every >= lab.ManifestLife*time.Second) {
+			return errors.New("-every must be at least 10s and less than 5m")
+		}
+		for {
+			// Read again each time, so an edited policy takes effect.
+			p, e := lab.LoadPolicy(*policy)
+			if e != nil {
+				return e
+			}
+			i, e := h.Issue(ctx, *wrapping, p, time.Now())
+			if e != nil {
+				return e
+			}
+			if e = show(i); e != nil || *every == 0 {
+				return e
+			}
+			select {
+			case <-ctx.Done():
+				return nil
+			case <-time.After(*every):
+			}
+		}
+	case "serve":
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		return h.Serve(ctx, time.Now, func() { fmt.Fprintln(out, "Serving on a private local socket. Press Ctrl+C to stop.") })
+	case "ask":
+		destination := f.String("destination", "local", "where the answer will be used")
+		budget := f.Int("budget", 4096, "largest answer in bytes of content")
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		p, e := h.Ask(ctx, *wrapping, *destination, *budget, time.Now())
+		if e != nil {
+			return e
+		}
+		return show(p)
+	case "rotate", "retire":
+		role := f.String("role", "", "catalog, acquisition, authority, agent or root")
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		change := h.Rotate
+		if name == "retire" {
+			change = h.Retire
+		}
+		v, e := change(*wrapping, keystore.Role(*role), time.Now())
+		if e != nil {
+			return e
+		}
+		return show(map[string]int64{"key_list_version": v})
+	case "status":
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		s, e := h.Status(time.Now())
+		if e != nil {
+			return e
+		}
+		return show(s)
+	}
+	return errors.New(labUsage)
+}
