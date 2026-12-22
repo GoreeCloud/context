@@ -30,18 +30,18 @@ type requestSigner func(ctx context.Context, budget int) (trust.Envelope, error)
 
 // ServeMCP offers the lab's agent one read-only tool over in and out. The person
 // who starts it fixes the destination and the largest answer. A caller can only
-// ask for less. Every call is signed and checked by the running service; this
+// ask for less. It needs only the agent's unlock file. Every call is signed and checked by the running service; this
 // process makes no access decision and opens no socket or port of its own.
-func (h *Home) ServeMCP(ctx context.Context, wrapping, destination string, budget int, in io.Reader, out io.Writer) error {
+func (h *Home) ServeMCP(ctx context.Context, agentFile, destination string, budget int, in io.Reader, out io.Writer) error {
 	if budget < 1 || budget > compiler.MaxBudget {
 		return errors.New("-budget is out of range")
 	}
 	// Fail now, not on the first call, if the key cannot be used.
-	if _, e := h.store(wrapping); e != nil {
+	if _, e := h.agentKey(agentFile); e != nil {
 		return e
 	}
 	return h.mcpServer(budget, func(ctx context.Context, n int) (trust.Envelope, error) {
-		return h.sign(ctx, wrapping, destination, h.cfg.Platform, n, time.Now())
+		return h.sign(ctx, agentFile, destination, h.cfg.Platform, n, time.Now())
 	}).Serve(ctx, in, out)
 }
 

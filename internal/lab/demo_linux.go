@@ -41,19 +41,20 @@ func Demo(ctx context.Context, out io.Writer) (err error) {
 		{ID: "status", Path: "status.md", Kind: "knowledge"},
 		{ID: "private", Path: "private.md", Kind: "memory"},
 	}, Grants: []Grant{{Destination: "local", MaxBudget: 4096, Files: []string{"rule", "preference", "status"}}, {Destination: "cloud", External: true, MaxBudget: 4096, Files: []string{"rule", "status"}}}}
-	wrap := filepath.Join(base, "wrapping.key")
+	keys := filepath.Join(base, "keys")
+	agent := agentDuty.file(keys)
 	step := 0
 	passed := func(format string, a ...any) {
 		step++
 		fmt.Fprintf(out, "%2d. OK  %s\n", step, fmt.Sprintf(format, a...))
 	}
 
-	h, e := Init(filepath.Join(base, "home"), wrap, Config{Workspace: "demo", Project: "example", Platform: "linux", Principal: "demo-agent", Source: files}, time.Now())
+	h, e := Init(filepath.Join(base, "home"), keys, Config{Workspace: "demo", Project: "example", Platform: "linux", Principal: "demo-agent", Source: files}, time.Now())
 	if e != nil {
 		return e
 	}
-	passed("Created five encrypted keys and the trust state")
-	issue := func() error { _, e := h.Issue(ctx, wrap, policy, time.Now()); return e }
+	passed("Created five encrypted keys, in separate stores for the root, the issuer and the agent")
+	issue := func() error { _, e := h.Issue(ctx, keys, policy, time.Now()); return e }
 	if e = issue(); e != nil {
 		return e
 	}
@@ -76,7 +77,7 @@ func Demo(ctx context.Context, out io.Writer) (err error) {
 	}
 	passed("Started the service on a private socket, with no network port")
 
-	ask := func(dest string) (compiler.Package, error) { return h.Ask(ctx, wrap, dest, 4096, time.Now()) }
+	ask := func(dest string) (compiler.Package, error) { return h.Ask(ctx, agent, dest, 4096, time.Now()) }
 	has := func(p compiler.Package, ids ...string) bool {
 		if len(p.Entries) != len(ids) {
 			return false
@@ -103,7 +104,7 @@ func Demo(ctx context.Context, out io.Writer) (err error) {
 	}
 	passed("An external destination got only the file marked safe to send out")
 
-	env, e := h.sign(ctx, wrap, "local", "linux", 4096, time.Now())
+	env, e := h.sign(ctx, agent, "local", "linux", 4096, time.Now())
 	if e != nil {
 		return e
 	}
@@ -114,17 +115,60 @@ func Demo(ctx context.Context, out io.Writer) (err error) {
 		return errors.New("demo check failed: replay")
 	}
 	passed("Sending the same signed request twice was refused")
-	if env, e = h.sign(ctx, wrap, "local", "android", 4096, time.Now()); e != nil {
+	if env, e = h.sign(ctx, agent, "local", "android", 4096, time.Now()); e != nil {
 		return e
 	}
 	if !refused(h.send(ctx, env)) {
 		return errors.New("demo check failed: platform")
 	}
 	passed("A request for another platform was refused")
-	if !refused(h.Ask(ctx, wrap, "local", 8, time.Now())) {
+	if !refused(h.Ask(ctx, agent, "local", 8, time.Now())) {
 		return errors.New("demo check failed: budget")
 	}
 	passed("A size limit too small for the mandatory rule was refused, not cut short")
+
+	// Give each job only its own unlock file, then try to use it for another.
+	alone := func(d duty, as ...duty) (string, error) {
+		dir, e := os.MkdirTemp(base, "alone")
+		if e != nil {
+			return "", e
+		}
+		raw, e := readPrivate(d.file(keys), 128)
+		if e != nil {
+			return "", e
+		}
+		for _, x := range append(as, d) {
+			if e = os.WriteFile(x.file(dir), raw, 0600); e != nil {
+				return "", e
+			}
+		}
+		return dir, nil
+	}
+	only, e := alone(agentDuty, rootDuty, issuerDuty)
+	if e != nil {
+		return errors.New("the temporary folder is not usable")
+	}
+	if _, e = h.Ask(ctx, agentDuty.file(only), "local", 4096, time.Now()); e != nil {
+		return errors.New("demo check failed: agent key alone")
+	}
+	_, issueErr := h.Issue(ctx, only, policy, time.Now())
+	_, rotateErr := h.Rotate(only, keystore.Agent, time.Now())
+	if issueErr == nil || rotateErr == nil {
+		return errors.New("demo check failed: the agent's key file opened other keys")
+	}
+	passed("The agent's key file was enough to ask, and could not approve files or change keys")
+	if only, e = alone(issuerDuty, rootDuty, agentDuty); e != nil {
+		return errors.New("the temporary folder is not usable")
+	}
+	if _, e = h.Issue(ctx, only, policy, time.Now()); e != nil {
+		return errors.New("demo check failed: issuer key alone")
+	}
+	_, askErr := h.Ask(ctx, agentDuty.file(only), "local", 4096, time.Now())
+	_, rotateErr = h.Rotate(only, keystore.Catalog, time.Now())
+	if askErr == nil || rotateErr == nil {
+		return errors.New("demo check failed: the issuer's key file opened other keys")
+	}
+	passed("The issuer's key file was enough to approve files, and could not ask or change keys")
 
 	if e = write("status.md", "Changed after approval.\n"); e != nil {
 		return errors.New("the made-up files cannot be written")
@@ -145,26 +189,26 @@ func Demo(ctx context.Context, out io.Writer) (err error) {
 	}
 	passed("After approval was renewed, the new text was served")
 
-	if _, e = h.Rotate(wrap, keystore.Catalog, time.Now()); e != nil {
+	if _, e = h.Rotate(keys, keystore.Catalog, time.Now()); e != nil {
 		return e
 	}
 	if _, e = ask("local"); e != nil {
 		return errors.New("demo check failed: overlap")
 	}
-	if _, e = h.Retire(wrap, keystore.Catalog, time.Now()); e == nil {
+	if _, e = h.Retire(keys, keystore.Catalog, time.Now()); e == nil {
 		return errors.New("demo check failed: early retirement")
 	}
 	if e = issue(); e != nil {
 		return e
 	}
-	if _, e = h.Retire(wrap, keystore.Catalog, time.Now()); e != nil {
+	if _, e = h.Retire(keys, keystore.Catalog, time.Now()); e != nil {
 		return e
 	}
 	if _, e = ask("local"); e != nil {
 		return errors.New("demo check failed: rotation")
 	}
 	passed("The catalog key was replaced and the old one revoked, without stopping the service")
-	if _, e = h.Rotate(wrap, keystore.Root, time.Now()); e != nil {
+	if _, e = h.Rotate(keys, keystore.Root, time.Now()); e != nil {
 		return e
 	}
 	if _, e = ask("local"); e != nil {

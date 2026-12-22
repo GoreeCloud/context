@@ -23,10 +23,10 @@ import (
 var ctx = context.Background()
 
 type rig struct {
-	t                 *testing.T
-	base, files, wrap string
-	h                 *Home
-	policy            Policy
+	t                        *testing.T
+	base, files, keys, agent string
+	h                        *Home
+	policy                   Policy
 }
 
 func setup(t *testing.T) *rig {
@@ -37,7 +37,8 @@ func setup(t *testing.T) *rig {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(base) })
-	r := &rig{t: t, base: base, files: filepath.Join(base, "f"), wrap: filepath.Join(base, "w")}
+	r := &rig{t: t, base: base, files: filepath.Join(base, "f"), keys: filepath.Join(base, "k")}
+	r.agent = agentDuty.file(r.keys)
 	if e = os.Mkdir(r.files, 0700); e != nil {
 		t.Fatal(e)
 	}
@@ -48,7 +49,7 @@ func setup(t *testing.T) *rig {
 		{ID: "rule", Path: "rule.md", Kind: "instruction", Tier: "rules", Topic: "storage", Value: "local"},
 		{ID: "note", Path: "note.md", Kind: "knowledge"},
 	}, Grants: []Grant{{Destination: "local", MaxBudget: 100, Files: []string{"rule", "note"}}}}
-	if r.h, e = Init(filepath.Join(base, "h"), r.wrap, r.config(), time.Now()); e != nil {
+	if r.h, e = Init(filepath.Join(base, "h"), r.keys, r.config(), time.Now()); e != nil {
 		t.Fatal(e)
 	}
 	return r
@@ -64,7 +65,7 @@ func (r *rig) write(name, text string) {
 }
 func (r *rig) issue() {
 	r.t.Helper()
-	if _, e := r.h.Issue(ctx, r.wrap, r.policy, time.Now()); e != nil {
+	if _, e := r.h.Issue(ctx, r.keys, r.policy, time.Now()); e != nil {
 		r.t.Fatal(e)
 	}
 }
@@ -87,7 +88,7 @@ func (r *rig) serve(clock func() time.Time) {
 	})
 }
 func (r *rig) ask() error {
-	_, e := r.h.Ask(ctx, r.wrap, "local", 100, time.Now())
+	_, e := r.h.Ask(ctx, r.agent, "local", 100, time.Now())
 	return e
 }
 
@@ -96,41 +97,41 @@ func TestDemo(t *testing.T) {
 	if e := Demo(ctx, &out); e != nil {
 		t.Fatal(e, out.String())
 	}
-	if !strings.Contains(out.String(), "All 14 checks passed") {
+	if !strings.Contains(out.String(), "All 16 checks passed") {
 		t.Fatal(out.String())
 	}
 }
 
 func TestInitRefusals(t *testing.T) {
 	r := setup(t)
-	shared := filepath.Join(r.base, "shared")
-	if e := os.Mkdir(shared, 0700); e != nil {
-		t.Fatal(e)
-	}
-	if e := os.Chmod(shared, 0755); e != nil {
-		t.Fatal(e)
-	}
 	n := func(s string) string { return filepath.Join(r.base, s) }
-	if e := errors.Join(os.Symlink(r.files, n("alias")), os.Mkdir(n("f/k"), 0700), os.Symlink(r.base, n("up"))); e != nil {
+	if e := errors.Join(os.Symlink(r.files, n("alias")), os.Mkdir(n("f/k"), 0700), os.Mkdir(n("empty"), 0700), os.Symlink(r.base, n("up"))); e != nil {
 		t.Fatal(e)
 	}
 	for name, c := range map[string]struct {
-		home, wrap, src string
+		home, keys, src string
 		edit            func(*Config)
+		want            string
 	}{
-		"existing home":           {home: n("h"), wrap: n("w2")},
-		"existing key file":       {home: n("h2"), wrap: r.wrap},
-		"home in source by alias": {home: n("alias/h8"), wrap: n("w8")},
-		"key in source by alias":  {home: n("h9"), wrap: n("alias/k/w9")},
-		"source alias to parent":  {home: n("h10"), wrap: n("w10"), src: n("up")},
-		"key inside home":         {home: n("h3"), wrap: n("h3/w")},
-		"key inside source":       {home: n("h3"), wrap: n("f/w")},
-		"source inside home":      {home: n("h3"), wrap: n("w3"), src: n("h3/f")},
-		"home inside source":      {home: n("f/h"), wrap: n("w3")},
-		"key in shared folder":    {home: n("h4"), wrap: n("shared/w")},
-		"missing source":          {home: n("h5"), wrap: n("w5"), src: n("none")},
-		"no home":                 {wrap: n("w6")},
-		"bad workspace":           {home: n("h7"), wrap: n("w7"), edit: func(c *Config) { c.Principal = "a b" }},
+		"existing home":            {home: n("h"), keys: n("k2"), want: "home folder must not exist"},
+		"existing keys":            {home: n("h2"), keys: r.keys, want: "keys folder must not exist"},
+		"existing empty keys":      {home: n("h2"), keys: n("empty"), want: "keys folder must not exist"},
+		"home in source by alias":  {home: n("alias/h8"), keys: n("k8"), want: "separate"},
+		"keys in source by alias":  {home: n("h9"), keys: n("alias/k/k9"), want: "separate"},
+		"source alias to parent":   {home: n("h10"), keys: n("k10"), src: n("up"), want: "separate"},
+		"keys inside home":         {home: n("h3"), keys: n("h3/k"), want: "parent folder"},
+		"keys and home the same":   {home: n("h3"), keys: n("h3"), want: "separate"},
+		"keys inside source":       {home: n("h3"), keys: n("f/k3"), want: "separate"},
+		"source is the parent":     {home: n("h3"), keys: n("k3"), src: r.base, want: "separate"},
+		"source inside home":       {home: n("h3"), keys: n("k3"), src: n("h3/f")},
+		"source inside keys":       {home: n("h3"), keys: r.files, want: "separate"},
+		"home inside source":       {home: n("f/h"), keys: n("k3"), want: "separate"},
+		"home inside keys":         {home: n("k4/h"), keys: n("k4"), want: "parent folder"},
+		"keys in a missing folder": {home: n("h4"), keys: n("none/k"), want: "parent folder"},
+		"missing source":           {home: n("h5"), keys: n("k5"), src: n("none")},
+		"no home":                  {keys: n("k6")},
+		"no keys":                  {home: n("h6")},
+		"bad workspace":            {home: n("h7"), keys: n("k7"), edit: func(c *Config) { c.Principal = "a b" }},
 	} {
 		cfg := r.config()
 		if c.src != "" {
@@ -139,21 +140,12 @@ func TestInitRefusals(t *testing.T) {
 		if c.edit != nil {
 			c.edit(&cfg)
 		}
-		h, e := Init(c.home, c.wrap, cfg, time.Now())
+		h, e := Init(c.home, c.keys, cfg, time.Now())
 		if e == nil || h != nil {
 			t.Errorf("%s accepted", name)
 			continue
 		}
-		want := ""
-		switch name {
-		case "key inside source", "home inside source", "home in source by alias", "key in source by alias", "source alias to parent":
-			want = "separate"
-		case "key inside home":
-			want = "parent folder"
-		case "key in shared folder":
-			want = "must be private"
-		}
-		if !strings.Contains(e.Error(), want) {
+		if !strings.Contains(e.Error(), c.want) {
 			t.Errorf("%s: unhelpful reason %q", name, e)
 		}
 		if c.home != "" && c.home != n("h") {
@@ -162,12 +154,15 @@ func TestInitRefusals(t *testing.T) {
 			}
 		}
 	}
+	if _, e := os.Stat(n("h2")); e == nil {
+		t.Error("a refused keys folder left an empty home behind")
+	}
 	if e := r.issueErr(); e != nil {
 		t.Fatal("a refused Init damaged the existing home", e)
 	}
 }
 func (r *rig) issueErr() error {
-	_, e := r.h.Issue(ctx, r.wrap, r.policy, time.Now())
+	_, e := r.h.Issue(ctx, r.keys, r.policy, time.Now())
 	return e
 }
 
@@ -211,18 +206,28 @@ func TestIssueRefusals(t *testing.T) {
 	}
 	r.policy = good
 	r.issue()
-	bad := filepath.Join(r.base, "wrong")
-	if e := os.WriteFile(bad, []byte(strings.Repeat("ab", 32)), 0600); e != nil {
+	path := issuerDuty.file(r.keys)
+	good2, e := os.ReadFile(path)
+	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e := r.h.Issue(ctx, bad, r.policy, time.Now()); e == nil {
-		t.Fatal("wrong wrapping key")
+	for name, text := range map[string]string{"another key": strings.Repeat("ab", 32), "short key": "abcd", "not hex": strings.Repeat("zz", 32), "empty": ""} {
+		if e := os.WriteFile(path, []byte(text), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := r.issueErr(); e == nil || !strings.Contains(e.Error(), "key") {
+			t.Fatal(name, e)
+		}
 	}
-	if e := os.Chmod(r.wrap, 0644); e != nil {
+	if e = os.WriteFile(path, good2, 0600); e != nil {
+		t.Fatal(e)
+	}
+	r.issue()
+	if e := os.Chmod(path, 0644); e != nil {
 		t.Fatal(e)
 	}
 	if r.issueErr() == nil {
-		t.Fatal("shared wrapping key file")
+		t.Fatal("shared key file")
 	}
 }
 
@@ -230,14 +235,14 @@ func TestServiceNeedsNoPrivateKeys(t *testing.T) {
 	r := setup(t)
 	r.issue()
 	r.serve(time.Now)
-	env, e := r.h.sign(ctx, r.wrap, "local", "linux", 100, time.Now())
+	env, e := r.h.sign(ctx, r.agent, "local", "linux", 100, time.Now())
 	if e != nil {
 		t.Fatal(e)
 	}
 	if e = os.RemoveAll(r.h.sub("keys")); e != nil {
 		t.Fatal(e)
 	}
-	if e = os.Remove(r.wrap); e != nil {
+	if e = os.RemoveAll(r.keys); e != nil {
 		t.Fatal(e)
 	}
 	p, e := r.h.send(ctx, env)
@@ -292,7 +297,7 @@ func TestPublishedCatalogExpires(t *testing.T) {
 	mu.Lock()
 	skew = (ManifestLife + 1) * time.Second
 	mu.Unlock()
-	if _, e := r.h.Ask(ctx, r.wrap, "local", 100, clock()); !errors.Is(e, ErrRefused) {
+	if _, e := r.h.Ask(ctx, r.agent, "local", 100, clock()); !errors.Is(e, ErrRefused) {
 		t.Fatal("expired catalog served", e)
 	}
 	if s, e := r.h.Status(clock()); e != nil || s.Servable {
@@ -349,10 +354,10 @@ func TestRotationRules(t *testing.T) {
 	r := setup(t)
 	r.issue()
 	r.serve(time.Now)
-	rotate := func(k keystore.Role) error { _, e := r.h.Rotate(r.wrap, k, time.Now()); return e }
-	retire := func(k keystore.Role) error { _, e := r.h.Retire(r.wrap, k, time.Now()); return e }
+	rotate := func(k keystore.Role) error { _, e := r.h.Rotate(r.keys, k, time.Now()); return e }
+	retire := func(k keystore.Role) error { _, e := r.h.Retire(r.keys, k, time.Now()); return e }
 	files := func() int {
-		m, _ := filepath.Glob(filepath.Join(r.h.sub("keys"), "*.key"))
+		m, _ := filepath.Glob(filepath.Join(r.h.sub("keys"), "*", "*.key"))
 		return len(m)
 	}
 	for _, k := range []keystore.Role{keystore.Catalog, keystore.Acquisition, keystore.Authority, keystore.Agent} {
@@ -447,7 +452,7 @@ func TestOpenRefusals(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for name, edit := range map[string][2]string{"version": {`"version":1`, `"version":2`}, "unknown field": {`"version":1`, `"version":1,"x":1`}, "relative source": {`"source":"/`, `"source":"`}} {
+	for name, edit := range map[string][2]string{"older home": {`"version":2`, `"version":1`}, "newer home": {`"version":2`, `"version":3`}, "unknown field": {`"version":2`, `"version":2,"x":1`}, "relative source": {`"source":"/`, `"source":"`}} {
 		bad := strings.Replace(string(good), edit[0], edit[1], 1)
 		if bad == string(good) {
 			t.Fatal(name, "edit did not apply")
@@ -455,8 +460,8 @@ func TestOpenRefusals(t *testing.T) {
 		if e := os.WriteFile(path, []byte(bad), 0600); e != nil {
 			t.Fatal(e)
 		}
-		if _, e := Open(r.h.dir); e == nil {
-			t.Errorf("%s accepted", name)
+		if _, e := Open(r.h.dir); e == nil || strings.HasSuffix(name, "home") != strings.Contains(e.Error(), "different version") {
+			t.Errorf("%s: %v", name, e)
 		}
 	}
 	if e := os.WriteFile(path, good, 0600); e != nil {

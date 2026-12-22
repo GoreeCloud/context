@@ -30,7 +30,7 @@ const labUsage = `usage: gc-context lab COMMAND [options]
   retire    revoke and delete the older keys of a role
   status    show key and catalog state
 
-Lab mode keeps every key on one machine. Do not use it for real family data.
+Lab mode keeps every key on one machine, under one account. Do not use it for real family data.
 Run "gc-context lab COMMAND -h" for options.`
 
 func labCommand(args []string, in io.Reader, out io.Writer) error {
@@ -46,7 +46,6 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		f.SetOutput(os.Stderr) // Only MCP messages may appear on stdout.
 	}
 	home := f.String("home", "", "lab home folder")
-	wrapping := f.String("wrapping-key-file", "", "private key file kept outside the home folder")
 	show := func(v any) error {
 		e := json.NewEncoder(out)
 		e.SetIndent("", "  ")
@@ -70,6 +69,10 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		}
 		return lab.Open(*home)
 	}
+	keysFlag := func(help string) *string { return f.String("keys", "", help) }
+	agentFlag := func() *string {
+		return f.String("agent-key-file", "", "the agent's key file, agent.key in the keys folder")
+	}
 	switch name {
 	case "demo":
 		if e := parse(); e != nil {
@@ -78,6 +81,7 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		return lab.Demo(ctx, out)
 	case "init":
 		c := lab.Config{}
+		keys := keysFlag("new folder for the key files, outside the home folder")
 		f.StringVar(&c.Source, "source", "", "folder to read files from")
 		f.StringVar(&c.Workspace, "workspace", "lab", "workspace name")
 		f.StringVar(&c.Project, "project", "example", "project name")
@@ -86,13 +90,14 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		if e := parse(); e != nil {
 			return e
 		}
-		if _, e := lab.Init(*home, *wrapping, c, time.Now()); e != nil {
+		if _, e := lab.Init(*home, *keys, c, time.Now()); e != nil {
 			return e
 		}
-		fmt.Fprintln(out, "Lab home created. Keep the wrapping key file safe; without it the keys cannot be used.")
+		fmt.Fprintln(out, "Lab home created. Keep the key files safe; without them the keys cannot be used.")
 		return nil
 	case "issue":
 		policy := f.String("policy", "", "policy file")
+		keys := keysFlag("folder with issuer.key")
 		every := f.Duration("every", 0, "keep renewing at this interval, for example 2m")
 		h, e := open()
 		if e != nil {
@@ -107,7 +112,7 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 			if e != nil {
 				return e
 			}
-			i, e := h.Issue(ctx, *wrapping, p, time.Now())
+			i, e := h.Issue(ctx, *keys, p, time.Now())
 			if e != nil {
 				return e
 			}
@@ -127,18 +132,20 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		}
 		return h.Serve(ctx, time.Now, func() { fmt.Fprintln(out, "Serving on a private local socket. Press Ctrl+C to stop.") })
 	case "ask":
+		agent := agentFlag()
 		destination := f.String("destination", "local", "where the answer will be used")
 		budget := f.Int("budget", 4096, "largest answer in bytes of content")
 		h, e := open()
 		if e != nil {
 			return e
 		}
-		p, e := h.Ask(ctx, *wrapping, *destination, *budget, time.Now())
+		p, e := h.Ask(ctx, *agent, *destination, *budget, time.Now())
 		if e != nil {
 			return e
 		}
 		return show(p)
 	case "mcp":
+		agent := agentFlag()
 		destination := f.String("destination", "local", "where the answers will be used; the AI program cannot change it")
 		budget := f.Int("budget", 4096, "largest answer in bytes of content")
 		h, e := open()
@@ -146,8 +153,9 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 			return e
 		}
 		context.AfterFunc(ctx, cancel) // A second signal ends a stuck process.
-		return h.ServeMCP(ctx, *wrapping, *destination, *budget, in, out)
+		return h.ServeMCP(ctx, *agent, *destination, *budget, in, out)
 	case "rotate", "retire":
+		keys := keysFlag("folder with root.key and the key file for the role")
 		role := f.String("role", "", "catalog, acquisition, authority, agent or root")
 		h, e := open()
 		if e != nil {
@@ -157,7 +165,7 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		if name == "retire" {
 			change = h.Retire
 		}
-		v, e := change(*wrapping, keystore.Role(*role), time.Now())
+		v, e := change(*keys, keystore.Role(*role), time.Now())
 		if e != nil {
 			return e
 		}
