@@ -1,0 +1,85 @@
+{
+  "catalog": {
+    "workspace": "demo",
+    "project": "example",
+    "sources": [
+      {
+        "id": "docs",
+        "valid_until": 4102444800,
+        "pins": [
+          {
+            "source": "docs",
+            "id": "directive",
+            "revision": "r1",
+            "kind": "instruction",
+            "sha256": "7c5519fa40c44b0256144f28a14264f3e7f88100ab5b3c71eceaa18fbac6af92",
+            "external_allowed": true
+          }
+        ]
+      },
+      {
+        "id": "repo",
+        "valid_until": 4102444800,
+        "pins": [
+          {
+            "source": "repo",
+            "id": "checkpoint",
+            "revision": "r2",
+            "kind": "checkpoint",
+            "sha256": "9a50cb9807c806e6e460933064cd270794c90bda665d6b4c4c95fc3d07d32aad",
+            "external_allowed": false
+          }
+        ]
+      }
+    ],
+    "required": [
+      {
+        "source": "docs",
+        "id": "directive",
+        "revision": "r1"
+      }
+    ],
+    "grants": [
+      {
+        "principal": "demo-agent",
+        "destination": "local",
+        "external": false,
+        "valid_until": 4102444800,
+        "max_budget": 64,
+        "records": [
+          {
+            "source": "docs",
+            "id": "directive",
+            "revision": "r1"
+          },
+          {
+            "source": "repo",
+            "id": "checkpoint",
+            "revision": "r2"
+          }
+        ]
+      }
+    ]
+  },
+  "request": {
+    "principal": "demo-agent",
+    "destination": "local",
+    "workspace": "demo",
+    "project": "example",
+    "budget": 64
+  },
+  "snapshots": [
+    {
+      "source": "docs",
+      "id": "directive",
+      "revision": "r1",
+      "content": "Preserve mandatory requirements."
+    },
+    {
+      "source": "repo",
+      "id": "checkpoint",
+      "revision": "r2",
+      "content": "Tests passed in fixture."
+    }
+  ]
+}

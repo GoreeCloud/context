@@ -13,4 +13,10 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.1 | Edition: 0.1.0 planning | Last edited: 2026-12-21T16:32:18+00:00
+Document revision: rev.4 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:10:19+00:00
+
+Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
+
+Second checkpoint: offline source catalog, exact grants and content digest validation; strict JSON boundary. CTX-001 remains open; CTX-002 registry design initiated but no production store or connector.
+
+Later checkpoints: offline trust, storage, acquisition, authority and gateway prototypes. CTX-001 remains open for Identity and Mesh contracts, upstream review and MIPS qualification. Next: a read-only backend tested against synthetic documents, and signed authority manifests.

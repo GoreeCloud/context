@@ -3,4 +3,14 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.1 | Edition: 0.1.0 planning | Last edited: 2026-12-21T16:32:18+00:00
+Document revision: rev.4 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:10:19+00:00
+
+2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
+
+2026-12-21: offline source catalog resolver, exact record grants, digest validation and strict JSON fixture hardening. No release.
+
+2026-12-21: offline signed catalog and request verification, catalog envelope store, encrypted snapshot store, durable replay ledger, bounded source acquisition contract and instruction-authority resolver. No release.
+
+2026-12-22: signed acquisition manifests under a separate key, platform binding, and a gateway that authorizes before reading any source. Restored the resolved-fixture smoke test in CI. No release.
+
+Behavior change for internal callers: `authority.BindCatalog` now binds the catalog to the platform it resolved, so requests must name that platform. `trust.ReplayGuard` gained a `Check` method.
