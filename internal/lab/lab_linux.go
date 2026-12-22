@@ -192,11 +192,21 @@ func Init(dir, keys string, c Config, now time.Time) (*Home, error) {
 	if e = os.Mkdir(dir, 0700); e != nil {
 		return nil, errors.New("the home folder must not exist yet")
 	}
+	// Both folders are new. Remove what was made if a later step fails, so the
+	// same command can be tried again.
+	made, complete := []string{dir}, false
+	defer func() {
+		if !complete {
+			for _, p := range made {
+				_ = os.RemoveAll(p)
+			}
+		}
+	}()
 	h := &Home{dir: dir, cfg: c}
 	if e = os.Mkdir(keys, 0700); e != nil {
-		_ = os.Remove(dir)
 		return nil, errors.New("the keys folder must not exist yet")
 	}
+	made = append(made, keys)
 	for _, d := range []string{h.sub("keys"), h.sub("anchor"), h.sub("replay"), h.storeDir(rootDuty), h.storeDir(issuerDuty), h.storeDir(agentDuty)} {
 		if e = os.Mkdir(d, 0700); e != nil {
 			return nil, errors.New("the home folder cannot be prepared")
@@ -249,6 +259,7 @@ func Init(dir, keys string, c Config, now time.Time) (*Home, error) {
 	if e != nil || statefile.Write(dir, configName, raw, true) != nil {
 		return nil, errors.New("configuration cannot be written")
 	}
+	complete = true
 	return h, nil
 }
 

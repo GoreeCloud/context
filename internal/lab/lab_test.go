@@ -154,8 +154,19 @@ func TestInitRefusals(t *testing.T) {
 			}
 		}
 	}
-	if _, e := os.Stat(n("h2")); e == nil {
-		t.Error("a refused keys folder left an empty home behind")
+	// A refused Init leaves nothing of its own and touches nothing older.
+	for _, p := range []string{"h2", "h7", "k7"} {
+		if _, e := os.Lstat(n(p)); e == nil {
+			t.Errorf("%s was left behind", p)
+		}
+	}
+	for _, p := range []string{n("empty"), r.h.dir, r.agent, filepath.Join(r.files, "rule.md")} {
+		if _, e := os.Lstat(p); e != nil {
+			t.Errorf("a refused Init removed %s", p)
+		}
+	}
+	if h, e := Init(n("h7"), n("k7"), r.config(), time.Now()); e != nil || h == nil {
+		t.Error("a corrected Init does not work", e)
 	}
 	if e := r.issueErr(); e != nil {
 		t.Fatal("a refused Init damaged the existing home", e)

@@ -44,7 +44,11 @@ An approval lasts five minutes. Run `issue` again to renew it, or add `-every 2m
 
 `serve` and `status` need none of them.
 
-You can keep `root.key` on a USB drive. Everything except `rotate` and `retire` works without it. To use it again, put it back in the keys folder.
+You can keep `root.key` on a USB drive. Everything except `rotate` and `retire` works without it. To use it again, copy it back and make it private:
+
+```bash
+cp /path/to/usb/root.key ~/ctxlab-keys/ && chmod 600 ~/ctxlab-keys/root.key
+```
 
 Give an AI program only `agent.key`. This limits what the command it starts can unlock. It does not stop a program running under your account from opening the other files itself. That needs separate accounts, which the lab does not set up.
 
@@ -81,7 +85,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.3 | Edition: 0.1.0 development | Last edited: 2026-12-22T12:51:17+00:00
+Document revision: rev.3 | Edition: 0.1.0 development | Last edited: 2026-12-22T13:09:19+00:00
 
 ## Connecting an AI program
 
