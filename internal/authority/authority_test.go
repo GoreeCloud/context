@@ -146,3 +146,20 @@ func TestBindAndCompile(t *testing.T) {
 		t.Fatal("wrong digest")
 	}
 }
+
+func TestNextChange(t *testing.T) {
+	at := func(id string, when int64, s Scope) Clause {
+		c := clause(id, Rules, "storage", "open", s)
+		c.EffectiveAt = when
+		return c
+	}
+	past, later, sooner, other := at("a", 1000, q), at("b", 1300, q), at("c", 1200, q), at("d", 1100, Scope{"w", "p", "android"})
+	for _, m := range []Manifest{manifest(past, later, sooner, other), manifest(other, sooner, later, past)} {
+		if n := NextChange(m, q, now); n != 1200 {
+			t.Fatalf("next change %d", n)
+		}
+	}
+	if n := NextChange(manifest(past, other), q, now); n != 0 {
+		t.Fatalf("unexpected pending change %d", n)
+	}
+}

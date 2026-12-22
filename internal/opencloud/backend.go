@@ -1,0 +1,177 @@
+// Package opencloud is a read-only WebDAV snapshot backend for OpenCloud.
+// It issues only GET requests below one configured folder. It has no default
+// server, follows no redirects, uses no proxy and never lists directories.
+package opencloud
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/GoreeCloud/context/internal/compiler"
+	"github.com/GoreeCloud/context/internal/resolver"
+	"github.com/GoreeCloud/context/internal/source"
+)
+
+// ErrUnavailable is the only failure reported. It never carries a URL, status
+// or credential.
+var ErrUnavailable = errors.New("opencloud snapshot unavailable")
+
+// Config is operator-supplied. Use a dedicated credential: Folder is enforced
+// here by the client, and does not narrow what the credential itself can read.
+type Config struct {
+	Origin  string // Exactly https://host or https://host:port.
+	SpaceID string
+	// Set exactly one. Folder is a path inside the space, for example
+	// "GoreeCloud/Projects/Example". FolderID is the stable ID of a folder in
+	// that space, for an account that was only given a share of it.
+	Folder   string
+	FolderID string
+	Username string
+	Token    string
+	RootCAs  *x509.CertPool // Optional private CA. Nil uses system roots.
+}
+
+// Backend implements source.Backend.
+type Backend struct {
+	client *http.Client
+	base   url.URL
+	prefix string
+	space  string
+	// A closure keeps the credential out of formatted or logged values.
+	authorize func(*http.Request)
+}
+
+var _ source.Backend = (*Backend)(nil)
+
+func spaceOK(s string) bool {
+	if len(s) == 0 || len(s) > 256 || strings.Contains(s, "..") {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_$.:-", r)) {
+			return false
+		}
+	}
+	return true
+}
+
+// Tokens may be several words and may contain a colon. User names may not.
+func credentialOK(s string, token bool) bool {
+	if len(s) == 0 || len(s) > 1024 || strings.TrimSpace(s) != s {
+		return false
+	}
+	for _, r := range s {
+		if r < 32 || r > 126 || (!token && (r == ' ' || r == ':')) {
+			return false
+		}
+	}
+	return true
+}
+
+func New(c Config) (*Backend, error) {
+	u, err := url.Parse(c.Origin)
+	if err != nil || u.Hostname() == "" || c.Origin != "https://"+u.Host || !spaceOK(c.SpaceID) || (c.Folder == "") == (c.FolderID == "") || !credentialOK(c.Username, false) || !credentialOK(c.Token, true) {
+		return nil, ErrUnavailable
+	}
+	root := c.FolderID
+	if c.Folder != "" {
+		if !source.ValidPath(c.Folder) {
+			return nil, ErrUnavailable
+		}
+		root = c.SpaceID + "/" + c.Folder
+	} else if !nodeOK(c.SpaceID, c.FolderID) {
+		return nil, ErrUnavailable
+	}
+	user, token := c.Username, c.Token
+	return &Backend{
+		base:      url.URL{Scheme: "https", Host: u.Host},
+		prefix:    "/dav/spaces/" + root + "/",
+		space:     c.SpaceID,
+		authorize: func(r *http.Request) { r.SetBasicAuth(user, token) },
+		client: &http.Client{
+			Timeout: 15 * time.Second,
+			// A redirect could carry the request to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			Transport: &http.Transport{
+				Proxy:                  nil,
+				DialContext:            (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+				TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: c.RootCAs},
+				TLSHandshakeTimeout:    5 * time.Second,
+				ResponseHeaderTimeout:  10 * time.Second,
+				MaxResponseHeaderBytes: 64 * 1024,
+				DisableCompression:     true,
+				ForceAttemptHTTP2:      true,
+				MaxIdleConns:           4,
+				IdleConnTimeout:        30 * time.Second,
+			},
+		},
+	}, nil
+}
+
+// single returns a header only when the server sent it exactly once.
+func single(h http.Header, name string) string {
+	if v := h.Values(name); len(v) == 1 {
+		return v[0]
+	}
+	return ""
+}
+
+// nodeOK requires an ID of the form space!node with the configured space.
+func nodeOK(space, id string) bool {
+	rest, ok := strings.CutPrefix(id, space+"!")
+	if !ok || len(rest) == 0 || len(rest) > 128 {
+		return false
+	}
+	for _, r := range rest {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_' || r == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// Snapshot reads one file of at most maxBytes. The digest is computed from the
+// received bytes; the revision and identity come from the same response.
+func (b *Backend) Snapshot(ctx context.Context, relativePath string, maxBytes int) (source.Metadata, []byte, error) {
+	fail := func() (source.Metadata, []byte, error) { return source.Metadata{}, nil, ErrUnavailable }
+	if b == nil || b.client == nil || ctx == nil || !source.ValidPath(relativePath) || maxBytes < 1 || maxBytes > compiler.MaxContentBytes {
+		return fail()
+	}
+	u := b.base
+	u.Path = b.prefix + relativePath
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return fail()
+	}
+	b.authorize(req)
+	req.Header.Set("Accept", "application/octet-stream")
+	req.Header.Set("Accept-Encoding", "identity")
+	req.Header.Set("Cache-Control", "no-cache")
+	req.Header.Set("User-Agent", "gc-context")
+	resp, err := b.client.Do(req)
+	if err != nil {
+		return fail()
+	}
+	defer resp.Body.Close()
+	encoding := resp.Header.Get("Content-Encoding")
+	if resp.StatusCode != http.StatusOK || (encoding != "" && encoding != "identity") || resp.ContentLength > int64(maxBytes) {
+		return fail()
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
+	if err != nil || len(body) > maxBytes {
+		return fail()
+	}
+	m := source.Metadata{ETag: single(resp.Header, "ETag"), FileID: single(resp.Header, "OC-FileId"), SHA256: resolver.Hash(string(body)), Size: len(body)}
+	if !nodeOK(b.space, m.FileID) || !source.ValidMetadata(m) {
+		return fail()
+	}
+	return m, body, nil
+}

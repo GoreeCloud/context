@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.3 | Edition: 0.1.0 development | Last edited: 2026-12-22T08:10:19+00:00
+Document revision: rev.6 | Edition: 0.1.0 development | Last edited: 2026-12-22T09:15:35+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -44,4 +44,31 @@ Acquisition manifests use their own key. A service that refreshes manifests can 
 
 A catalog produced by authority resolution now carries the platform it was resolved for, and serves only that platform. A catalog with no platform serves only requests that name none.
 
-Not covered: live source ACL checks, a qualified read-only backend, authenticated key and digest distribution, atomic reads across files or sources, requests needing more than 32 records, signed authority manifests, and any network interface.
+Not covered: live source ACL checks, a qualified read-only backend, authenticated key and digest distribution, atomic reads across files or sources, requests needing more than 32 records, and any service interface.
+
+## OpenCloud read backend checkpoint
+
+`opencloud` implements `source.Backend` over WebDAV. It sends only `GET` requests for one named file below one configured folder. It cannot list, write or delete.
+
+- The operator must supply the server, space, folder and credential. Nothing is built in, and a missing value is an error.
+- HTTPS only. It follows no redirects and ignores proxy settings, so the credential goes only to the configured server.
+- It accepts only status 200 with exactly one strong ETag and one file ID from the configured space, uncompressed and within the size limit.
+- Every failure is the same error. It never includes the URL, status or credential.
+
+The folder limit is enforced by this client. It does not narrow what the credential can read, so use a dedicated account that can reach only the intended folder.
+
+## Signed classification checkpoint
+
+`issuer` creates a signed catalog only from an instruction classification signed under a separate key. A catalog issuer therefore cannot claim founder authority by itself. A classification lasts at most 30 days.
+
+The issuer refuses a catalog that would outlive its classification, or that would still be valid when an applicable clause takes effect. It also refuses if any grant could not receive every mandatory instruction, so the error appears at issuance instead of at request time.
+
+Not covered: key storage and rotation, distribution of the current catalog digest, and clause extraction from documents.
+
+### Shared folders and live test
+
+The OpenCloud backend can open a folder by path or by its stable folder ID. The ID form is for an account that was only given a share of that folder.
+
+`TestLive` is skipped unless `GC_CONTEXT_LIVE_CONFIG` names a private settings file. It checks that the shared folder is readable and that the server refuses the same credential for writes and for files outside the share. It logs HTTP status codes only. `TestLivePipeline` uses the same settings to run signed authorization, a live read and compilation. Use synthetic files and a dedicated account.
+
+Live result, 2026-12-22, OpenCloud 9.1.1: both shared files were readable by path and by folder ID. The server returned 401 without a credential, 403 for overwriting, creating a file and creating a folder, and 404 for an unshared sibling and two files elsewhere in the space. The signed pipeline compiled a package, and refused a replay and a stale revision. Revoking the share during use, token expiry and large folders were not tested.
