@@ -7,4 +7,4 @@ import (
 	"io"
 )
 
-func labCommand([]string, io.Writer) error { return errors.New("lab mode needs Linux") }
+func labCommand([]string, io.Reader, io.Writer) error { return errors.New("lab mode needs Linux") }

@@ -25,6 +25,7 @@ const labUsage = `usage: gc-context lab COMMAND [options]
   issue     approve the source files by policy and publish a signed catalog
   serve     answer requests on a private local socket (no network port)
   ask       ask the running service as the lab's agent
+  mcp       let a local AI program ask, using MCP 2026-07-28 on stdin and stdout
   rotate    add a new key for a role; the old one keeps working
   retire    revoke and delete the older keys of a role
   status    show key and catalog state
@@ -32,7 +33,7 @@ const labUsage = `usage: gc-context lab COMMAND [options]
 Lab mode keeps every key on one machine. Do not use it for real family data.
 Run "gc-context lab COMMAND -h" for options.`
 
-func labCommand(args []string, out io.Writer) error {
+func labCommand(args []string, in io.Reader, out io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(labUsage)
 	}
@@ -41,6 +42,9 @@ func labCommand(args []string, out io.Writer) error {
 	name := args[0]
 	f := flag.NewFlagSet("gc-context lab "+name, flag.ContinueOnError)
 	f.SetOutput(out)
+	if name == "mcp" {
+		f.SetOutput(os.Stderr) // Only MCP messages may appear on stdout.
+	}
 	home := f.String("home", "", "lab home folder")
 	wrapping := f.String("wrapping-key-file", "", "private key file kept outside the home folder")
 	show := func(v any) error {
@@ -134,6 +138,15 @@ func labCommand(args []string, out io.Writer) error {
 			return e
 		}
 		return show(p)
+	case "mcp":
+		destination := f.String("destination", "local", "where the answers will be used; the AI program cannot change it")
+		budget := f.Int("budget", 4096, "largest answer in bytes of content")
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		context.AfterFunc(ctx, cancel) // A second signal ends a stuck process.
+		return h.ServeMCP(ctx, *wrapping, *destination, *budget, in, out)
 	case "rotate", "retire":
 		role := f.String("role", "", "catalog, acquisition, authority, agent or root")
 		h, e := open()

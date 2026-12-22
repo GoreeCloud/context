@@ -21,7 +21,7 @@ func TestLabCommands(t *testing.T) {
 	home, key := filepath.Join(base, "home"), filepath.Join(base, "key")
 	call := func(args ...string) (string, error) {
 		var out bytes.Buffer
-		e := labCommand(args, &out)
+		e := labCommand(args, strings.NewReader(""), &out)
 		return out.String(), e
 	}
 	if _, e = call("init", "-home", home, "-wrapping-key-file", key, "-source", "../../examples/lab/files"); e != nil {
@@ -52,5 +52,33 @@ func TestLabCommands(t *testing.T) {
 	}
 	if out, e = call("demo"); e != nil || !strings.Contains(out, "All 14 checks passed") {
 		t.Fatal(out, e)
+	}
+}
+
+// Nothing but MCP messages may reach standard output, even on bad options.
+func TestLabMCPCommand(t *testing.T) {
+	base, e := os.MkdirTemp("", "gcc")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(base)
+	home, key := filepath.Join(base, "home"), filepath.Join(base, "key")
+	call := func(in string, args ...string) (string, error) {
+		var out bytes.Buffer
+		e := labCommand(args, strings.NewReader(in), &out)
+		return out.String(), e
+	}
+	if _, e = call("", "init", "-home", home, "-wrapping-key-file", key, "-source", "../../examples/lab/files"); e != nil {
+		t.Fatal(e)
+	}
+	in := `{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`
+	out, e := call(in, "mcp", "-home", home, "-wrapping-key-file", key)
+	if e != nil || !strings.Contains(out, `"supportedVersions":["2026-07-28"]`) || strings.Count(out, "\n") != 1 {
+		t.Fatal(out, e)
+	}
+	for _, bad := range [][]string{{"-nope"}, {"-h"}, {"-home", home}, {"-home", home, "-wrapping-key-file", key, "-budget", "0"}, {"-home", home, "-wrapping-key-file", key, "extra"}} {
+		if out, e = call(in, append([]string{"mcp"}, bad...)...); e == nil || out != "" {
+			t.Errorf("%v: %q %v", bad, out, e)
+		}
 	}
 }
