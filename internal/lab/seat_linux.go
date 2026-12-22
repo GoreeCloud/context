@@ -32,7 +32,10 @@ const (
 	maxKeyRequest = 4096
 )
 
-var errNoService = errors.New("the service is not running for this home")
+var (
+	errNoService = errors.New("the service is not running for this home")
+	errPlace     = errors.New("the socket's folder must be inside folders that only an administrator or you can write to, for example under /run")
+)
 
 type current struct {
 	Digest string         `json:"catalog_digest"`
@@ -54,6 +57,32 @@ func (h *Home) socket() string {
 		return h.cfg.Socket
 	}
 	return h.sub(socketName)
+}
+
+// safePlace reports whether another account could have made the socket's folder,
+// and so could pose as the service. The folder directly above must be writable
+// by its owner only. Further up, a shared folder is acceptable if it is sticky,
+// like /tmp, because others cannot then replace what is inside.
+func (h *Home) safePlace() bool {
+	if h.cfg.Socket == "" {
+		return true // Inside the private home.
+	}
+	dir, e := filepath.EvalSymlinks(filepath.Dir(h.cfg.Socket))
+	if e != nil || dir == "/" {
+		return false
+	}
+	for up := filepath.Dir(dir); ; up = filepath.Dir(up) {
+		st, e := os.Lstat(up)
+		if e != nil || owner(st) != 0 && owner(st) != os.Geteuid() {
+			return false
+		}
+		if st.Mode().Perm()&0022 != 0 && (up == filepath.Dir(dir) || st.Mode()&os.ModeSticky == 0) {
+			return false
+		}
+		if up == "/" {
+			return true
+		}
+	}
 }
 
 // genuineSocket refuses a socket that some other account could have put there.
@@ -226,6 +255,9 @@ func (h *Home) Split(name, to string) (err error) {
 	}()
 	n := &Home{dir: to, cfg: h.cfg}
 	n.cfg.Duty = d
+	if d != issuerDuty {
+		n.cfg.Source = "" // Only the issuer and the service read the files.
+	}
 	bad := errors.New("the new folder cannot be prepared")
 	if os.Mkdir(n.sub("keys"), 0700) != nil || os.Mkdir(n.storeDir(d), 0700) != nil {
 		return bad

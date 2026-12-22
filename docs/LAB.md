@@ -85,7 +85,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.4 | Edition: 0.1.0 development | Last edited: 2026-12-22T18:00:58+00:00
+Document revision: rev.4 | Edition: 0.1.0 development | Last edited: 2026-12-22T18:33:34+00:00
 
 ## Connecting an AI program
 
@@ -117,7 +117,7 @@ You need four accounts: one each for the service, the issuer, the root and the a
 - **readers** may read the source folder: the service and the issuer.
 - **callers** may reach the service: the issuer, the root and the agent.
 
-Make a folder for the socket that belongs to the service's account and the callers group, with mode 0750. Then, as an administrator:
+Make a folder for the socket that belongs to the service's account and the callers group, with mode 0750. Put it somewhere only an administrator can write, such as `/run`. In a shared place like `/tmp`, another user could make it first and pose as the service, so Context refuses to use it there. Then, as an administrator:
 
 ```bash
 ./gc-context lab init  -home /srv/ctx/service -keys /srv/ctx/keys -source /srv/ctx/files -socket /run/gc-context/context.sock
@@ -140,7 +140,7 @@ gc-context lab retire  -home ROOT_FOLDER  -keys ROOT_KEYS  -role agent
 gc-context lab forget  -home AGENT_FOLDER -keys AGENT_KEYS -role agent -key RETIRED_KEY
 ```
 
-For a catalog or acquisition key, run `issue` between `approve` and `retire`. If a key list did not reach the service, the root runs `deliver`.
+For a catalog or acquisition key, run `issue` between `approve` and `retire`. If a key list did not reach the service, the root runs `deliver`. Do that within 30 days. A key list that expires before it arrives cannot be delivered, and the lab must then be set up again.
 
 To check all of this without creating accounts, run:
 

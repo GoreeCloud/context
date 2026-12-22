@@ -57,6 +57,12 @@ func do(j job) (o outcome) {
 		}
 		return o
 	}
+	if j.Op == "place" {
+		for _, p := range j.Paths {
+			o.Probes = append(o.Probes, fmt.Sprint((&Home{cfg: Config{Socket: p}}).safePlace()))
+		}
+		return o
+	}
 	h, e := Open(j.Home)
 	if e != nil {
 		fail(e)
@@ -476,6 +482,25 @@ func TestSeparateAccounts(t *testing.T) {
 		}
 	}
 	t.Logf("the operating system refused all %d attempts to reach another job's files", denied)
+
+	// An outsider who makes the socket's folder first must not pass for the
+	// service, wherever it is.
+	outsider := func(path string) string {
+		if e := os.Mkdir(path, 0755); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chown(path, int(uid["stranger"]), int(uid["stranger"])); e != nil {
+			t.Fatal(e)
+		}
+		return path
+	}
+	fake := outsider(filepath.Join(os.TempDir(), "fake"))
+	places := []string{p("run/context.sock"), filepath.Join(fake, "s"), filepath.Join(outsider(filepath.Join(fake, "run")), "s")}
+	for _, who := range []string{"service", "root", "issuer", "agent"} {
+		if o := a.run(who, job{Op: "place", Paths: places}); strings.Join(o.Probes, " ") != "true false false" {
+			t.Errorf("%s would trust %v: %v", who, places, o.Probes)
+		}
+	}
 
 	passed, count := steps(t)
 	if e = check(a, passed); e != nil {

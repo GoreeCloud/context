@@ -203,6 +203,9 @@ func (h *Home) listen() (net.Listener, error) {
 	if len(path) > 100 {
 		return nil, errors.New("the socket path is too long; use a shorter one")
 	}
+	if !h.safePlace() {
+		return nil, errPlace
+	}
 	if st, e := os.Lstat(filepath.Dir(path)); e != nil || !st.IsDir() || owner(st) != os.Geteuid() || st.Mode().Perm()&0022 != 0 {
 		return nil, errors.New("the socket's folder must exist, belong to the service's account and be writable by no one else")
 	}
@@ -265,6 +268,9 @@ func (h *Home) client() *http.Client {
 }
 
 func (h *Home) call(ctx context.Context, method, path string, body []byte, out any) error {
+	if !h.safePlace() {
+		return errPlace
+	}
 	if !h.genuineSocket() {
 		return errNoService
 	}

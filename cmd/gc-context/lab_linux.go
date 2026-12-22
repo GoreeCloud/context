@@ -59,6 +59,16 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		e.SetIndent("", "  ")
 		return e.Encode(v)
 	}
+	// A change can be saved and still end in an error, for example when it did
+	// not reach the service. Its key IDs are needed afterwards.
+	showChange := func(c lab.Change, e error) error {
+		if c.Version > 0 {
+			if se := show(c); e == nil {
+				return se
+			}
+		}
+		return e
+	}
 	parse := func() error {
 		if e := f.Parse(args[1:]); e != nil {
 			return e
@@ -174,11 +184,7 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		if name == "retire" {
 			change = h.Retire
 		}
-		v, e := change(*keys, keystore.Role(*role), time.Now())
-		if e != nil {
-			return e
-		}
-		return show(v)
+		return showChange(change(*keys, keystore.Role(*role), time.Now()))
 	case "split":
 		duty := f.String("duty", "", "root, issuer or agent")
 		to := f.String("to", "", "new folder for that job")
@@ -218,11 +224,7 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 			if e != nil {
 				return e
 			}
-			v, e := h.Approve(*keys, r, q, time.Now())
-			if e != nil {
-				return e
-			}
-			return show(v)
+			return showChange(h.Approve(*keys, r, q, time.Now()))
 		}
 		return h.Forget(ctx, *keys, r, *id)
 	case "deliver":

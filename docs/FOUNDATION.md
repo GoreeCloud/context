@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.11 | Edition: 0.1.0 development | Last edited: 2026-12-22T18:00:58+00:00
+Document revision: rev.11 | Edition: 0.1.0 development | Last edited: 2026-12-22T18:33:34+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -157,7 +157,7 @@ Limits: everything still runs under one operating system account, so a program u
 The service, the issuer, the root and the agent can each run under their own operating system account.
 
 - **Folders:** `split` moves one job's keys into a new folder and deletes the old copy. The service's folder then holds no private key.
-- **Reaching the service:** other accounts use only its Unix socket. The socket's folder decides who may connect. Both sides refuse a folder that anyone but its owner can write to.
+- **Reaching the service:** other accounts use only its Unix socket. The socket's folder decides who may connect. Both sides refuse a folder that anyone but its owner can write to, or one in a place where another user could have made it first.
 - **Handing over documents:** the issuer sends the signed catalog, and the root sends the signed key list, over the socket. The service trusts the signatures, not the sender. It checks every part before storing it and accepts only something newer.
 - **New keys:** `newkey` makes a key where it will be used and a request that proves possession. The root's account approves it and must name the role. The private key never moves.
 - **The root's own record:** the root keeps its own copy of the key list, so the service cannot trick it into signing an altered one.
@@ -167,6 +167,7 @@ Evidence: `scripts/check-accounts.sh` runs in an empty container without a netwo
 Limits:
 
 - Setup still creates every key in one place before `split`.
+- If the service misses a key list until it expires, or is restored to a copy from before a root key change, the lab must be set up again.
 - The agent trusts what the service answers. Answers are not signed.
 - Any caller can keep the service busy. There is no limit for each account.
 - The refresher still shares the issuer's keys.

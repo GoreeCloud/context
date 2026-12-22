@@ -291,7 +291,8 @@ func Open(dir string) (*Home, error) {
 	if h.cfg.Version != homeVersion {
 		return nil, errors.New("this lab home was made by a different version of gc-context; create a new one with init")
 	}
-	if !filepath.IsAbs(h.cfg.Source) || h.cfg.Socket != "" && !filepath.IsAbs(h.cfg.Socket) || h.cfg.Duty != "" && (!h.cfg.Duty.valid() || h.cfg.Socket == "") {
+	needsSource := h.cfg.Duty == "" || h.cfg.Duty == issuerDuty
+	if needsSource != filepath.IsAbs(h.cfg.Source) || !needsSource && h.cfg.Source != "" || h.cfg.Socket != "" && !filepath.IsAbs(h.cfg.Socket) || h.cfg.Duty != "" && (!h.cfg.Duty.valid() || h.cfg.Socket == "") {
 		return nil, errors.New("this is not a complete, private Context lab home")
 	}
 	return h, nil
@@ -527,7 +528,11 @@ func (h *Home) Retire(keys string, r keystore.Role, now time.Time) (Change, erro
 		if e != nil {
 			return nil, nil, e
 		}
-		if head, d, e := h.currentHead(context.Background()); e == nil {
+		head, d, e := h.currentHead(context.Background())
+		if e != nil && h.cfg.Duty == rootDuty && !errors.Is(e, ErrRefused) {
+			return nil, nil, e // Unclear whether the old key is still in use.
+		}
+		if e == nil {
 			var x anchor.Head
 			if r == keystore.Catalog && trust.VerifyHead(keep, head, &x) != nil || r == keystore.Acquisition && d.AcquisitionKeyID != keystore.ID(keep) {
 				return nil, nil, errors.New("run issue first, so the published catalog uses the new key")

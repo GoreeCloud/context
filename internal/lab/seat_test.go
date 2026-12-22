@@ -443,6 +443,112 @@ func TestSocketFolder(t *testing.T) {
 	}
 }
 
+// Where another account could have made the socket's folder first, that account
+// could pose as the service.
+func TestSocketFolderPlace(t *testing.T) {
+	f := split(t)
+	f.start()
+	f.must(f.a.issue())
+	base := f.a.base
+	ask := func() error { _, e := f.a.ask("local", 4096); return e }
+	f.must(ask())
+	for _, mode := range []os.FileMode{0777, 0777 | os.ModeSticky, 0770} {
+		f.must(os.Chmod(base, mode))
+		if e := ask(); e == nil || !strings.Contains(e.Error(), "socket's folder") {
+			t.Errorf("trusted a socket folder made inside one with mode %v: %v", mode, e)
+		}
+	}
+	f.must(os.Chmod(base, 0700))
+	f.must(ask())
+	f.stop()
+	f.must(os.Chmod(base, 0777|os.ModeSticky))
+	brief, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	if f.open("service").Serve(brief, time.Now, nil) == nil {
+		t.Error("served from there")
+	}
+	f.must(os.Chmod(base, 0700))
+}
+
+// An unclear answer about what is in use must stop a retirement.
+func TestRetireNeedsAClearAnswer(t *testing.T) {
+	f := split(t)
+	h := f.open("service")
+	s, e := h.handler(time.Now)
+	f.must(e)
+	l, e := h.listen()
+	f.must(e)
+	broken := false
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if broken && r.URL.Path == "/v1/current" {
+			_, _ = w.Write([]byte("{}"))
+			return
+		}
+		s.ServeHTTP(w, r)
+	})}
+	go func() { _ = srv.Serve(l) }()
+	defer srv.Close()
+	f.must(f.a.issue())
+	f.must(f.a.rotate(keystore.Catalog))
+	broken = true
+	if _, e = f.open("root").Retire(f.a.keys("root"), keystore.Catalog, time.Now()); e == nil {
+		t.Fatal("retired a key that is still in use")
+	}
+	broken = false
+	if _, e := f.a.ask("local", 4096); e != nil {
+		t.Fatal(e)
+	}
+}
+
+// A list that is saved but not delivered still says which keys it retired.
+func TestFailedDeliveryKeepsTheKeyIDs(t *testing.T) {
+	f := split(t)
+	h := f.open("service")
+	s, e := h.handler(time.Now)
+	f.must(e)
+	l, e := h.listen()
+	f.must(e)
+	deliveries, limit := 0, 99
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/keys" && r.Method == http.MethodPost {
+			if deliveries++; deliveries > limit {
+				reply(w, http.StatusForbidden, map[string]string{"error": "no"})
+				return
+			}
+		}
+		s.ServeHTTP(w, r)
+	})}
+	go func() { _ = srv.Serve(l) }()
+	defer srv.Close()
+	f.must(f.a.rotate(keystore.Agent))
+	deliveries, limit = 0, 1
+	root := f.open("root")
+	c, e := root.Retire(f.a.keys("root"), keystore.Agent, time.Now())
+	if e == nil || !strings.Contains(e.Error(), "run deliver") || c.Version != 3 || len(c.RetiredKeys) != 1 {
+		t.Fatal(c, e)
+	}
+	limit = 99
+	f.must(root.Deliver())
+	if f.version() != 3 {
+		t.Fatal(f.version())
+	}
+	agent := f.open("agent")
+	f.must(agent.Forget(ctx, f.a.keys("agent"), keystore.Agent, c.RetiredKeys[0]))
+}
+
+func TestFoldersHoldNoMoreThanNeeded(t *testing.T) {
+	f := split(t)
+	for _, who := range []string{"root", "agent"} {
+		raw, e := os.ReadFile(filepath.Join(f.a.folder(who), configName))
+		if e != nil || strings.Contains(string(raw), filepath.Join(f.a.base, "files")) {
+			t.Errorf("the %s's settings name the source folder: %v", who, e)
+		}
+	}
+	if f.open("issuer").cfg.Source == "" {
+		t.Error("the issuer needs the source folder")
+	}
+}
+
 func TestWritesAreLimited(t *testing.T) {
 	f := split(t)
 	h := f.open("service")
