@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/GoreeCloud/context/internal/compiler"
+	"github.com/GoreeCloud/context/internal/keystore"
 	"github.com/GoreeCloud/context/internal/mcp"
 	"github.com/GoreeCloud/context/internal/trust"
 )
@@ -37,8 +38,12 @@ func (h *Home) ServeMCP(ctx context.Context, agentFile, destination string, budg
 		return errors.New("-budget is out of range")
 	}
 	// Fail now, not on the first call, if the key cannot be used.
-	if _, e := h.agentKey(agentFile); e != nil {
+	s, e := h.store(agentDuty, agentFile)
+	if e != nil {
 		return e
+	}
+	if !s.Holds(keystore.Agent) {
+		return errors.New("the agent key cannot be unlocked")
 	}
 	return h.mcpServer(budget, func(ctx context.Context, n int) (trust.Envelope, error) {
 		return h.sign(ctx, agentFile, destination, h.cfg.Platform, n, time.Now())

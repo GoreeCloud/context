@@ -13,7 +13,7 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.9 | Edition: 0.1.0 planning | Last edited: 2026-12-22T12:51:17+00:00
+Document revision: rev.10 | Edition: 0.1.0 planning | Last edited: 2026-12-22T18:00:58+00:00
 
 Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
 
@@ -30,3 +30,5 @@ Lab service and commands added. Next: an MCP interface over the same checks, the
 MCP interface added to the lab. Next: separate accounts for issuing, refreshing, serving and asking.
 
 Lab keys separated for the root, the issuer and the agent. Next: run the service, the issuer and the agent under separate accounts, with signed documents delivered to the service.
+
+Separate accounts added to the lab. Next: test with a real AI program on made-up files, then service units and packaging.

@@ -30,6 +30,14 @@ const labUsage = `usage: gc-context lab COMMAND [options]
   retire    revoke and delete the older keys of a role
   status    show key and catalog state
 
+For running each job under its own account:
+
+  split     move the root, issuer or agent keys into a folder of their own
+  newkey    make a new key in the issuer's or agent's folder, and a request for it
+  approve   trust a requested key, in the root's folder
+  deliver   send the root's key list to the service again
+  forget    delete a retired private key in the issuer's or agent's folder
+
 Lab mode keeps every key on one machine, under one account. Do not use it for real family data.
 Run "gc-context lab COMMAND -h" for options.`
 
@@ -50,6 +58,16 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		e := json.NewEncoder(out)
 		e.SetIndent("", "  ")
 		return e.Encode(v)
+	}
+	// A change can be saved and still end in an error, for example when it did
+	// not reach the service. Its key IDs are needed afterwards.
+	showChange := func(c lab.Change, e error) error {
+		if c.Version > 0 {
+			if se := show(c); e == nil {
+				return se
+			}
+		}
+		return e
 	}
 	parse := func() error {
 		if e := f.Parse(args[1:]); e != nil {
@@ -87,6 +105,7 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		f.StringVar(&c.Project, "project", "example", "project name")
 		f.StringVar(&c.Platform, "platform", "linux", "agent platform")
 		f.StringVar(&c.Principal, "agent", "lab-agent", "agent name")
+		f.StringVar(&c.Socket, "socket", "", "where other accounts reach the service, for example /run/gc-context/context.sock")
 		if e := parse(); e != nil {
 			return e
 		}
@@ -165,11 +184,55 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		if name == "retire" {
 			change = h.Retire
 		}
-		v, e := change(*keys, keystore.Role(*role), time.Now())
+		return showChange(change(*keys, keystore.Role(*role), time.Now()))
+	case "split":
+		duty := f.String("duty", "", "root, issuer or agent")
+		to := f.String("to", "", "new folder for that job")
+		h, e := open()
 		if e != nil {
 			return e
 		}
-		return show(map[string]int64{"key_list_version": v})
+		if e = h.Split(*duty, *to); e != nil {
+			return e
+		}
+		fmt.Fprintf(out, "The %s keys are in the new folder. Give it, and %s.key, to that job's account.\n", *duty, *duty)
+		return nil
+	case "newkey", "approve", "forget":
+		keys := keysFlag("folder with this job's key file")
+		role := f.String("role", "", "catalog, acquisition, authority or agent")
+		var request, id *string
+		if name == "approve" {
+			request = f.String("request", "", "request file made by newkey")
+		}
+		if name == "forget" {
+			id = f.String("key", "", "retired key, as printed by retire")
+		}
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		r := keystore.Role(*role)
+		switch name {
+		case "newkey":
+			q, e := h.NewKey(*keys, r)
+			if e != nil {
+				return e
+			}
+			return show(q)
+		case "approve":
+			q, e := lab.LoadKeyRequest(*request)
+			if e != nil {
+				return e
+			}
+			return showChange(h.Approve(*keys, r, q, time.Now()))
+		}
+		return h.Forget(ctx, *keys, r, *id)
+	case "deliver":
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		return h.Deliver()
 	case "status":
 		h, e := open()
 		if e != nil {

@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.10 | Edition: 0.1.0 development | Last edited: 2026-12-22T12:51:17+00:00
+Document revision: rev.11 | Edition: 0.1.0 development | Last edited: 2026-12-22T18:33:34+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -150,4 +150,25 @@ Each job now has its own encrypted key store and its own unlock file.
 
 This changes the lab home to version 2 and replaces `-wrapping-key-file` with `-keys` and `-agent-key-file`. Older lab homes are refused; there is no migration, because they hold only made-up data.
 
-Limits: everything still runs under one operating system account, so a program under that account can read all three files. The refresher shares the issuer's store, because renewing a source list happens only inside `issue`. Separate accounts need another way to pass the catalog and key list to the service, which is not built.
+Limits: everything still runs under one operating system account, so a program under that account can read all three files. The refresher shares the issuer's store, because renewing a source list happens only inside `issue`. Separate accounts are covered in the next checkpoint.
+
+## Separate accounts checkpoint (Linux lab)
+
+The service, the issuer, the root and the agent can each run under their own operating system account.
+
+- **Folders:** `split` moves one job's keys into a new folder and deletes the old copy. The service's folder then holds no private key.
+- **Reaching the service:** other accounts use only its Unix socket. The socket's folder decides who may connect. Both sides refuse a folder that anyone but its owner can write to, or one in a place where another user could have made it first.
+- **Handing over documents:** the issuer sends the signed catalog, and the root sends the signed key list, over the socket. The service trusts the signatures, not the sender. It checks every part before storing it and accepts only something newer.
+- **New keys:** `newkey` makes a key where it will be used and a request that proves possession. The root's account approves it and must name the role. The private key never moves.
+- **The root's own record:** the root keeps its own copy of the key list, so the service cannot trick it into signing an altered one.
+
+Evidence: `scripts/check-accounts.sh` runs in an empty container without a network, with a different user for each job. The 16 lab checks pass. The operating system refuses all 72 attempts to reach a file or folder that belongs to another job, including by an outsider. The agent cannot read the source files directly, so it cannot go around Context. CI runs the same script.
+
+Limits:
+
+- Setup still creates every key in one place before `split`.
+- If the service misses a key list until it expires, or is restored to a copy from before a root key change, the lab must be set up again.
+- The agent trusts what the service answers. Answers are not signed.
+- Any caller can keep the service busy. There is no limit for each account.
+- The refresher still shares the issuer's keys.
+- The accounts, groups and folders are set up by hand. Automatic start and packaging are not built.

@@ -25,6 +25,7 @@ jobs:
           ./gc-context compile-fixture < examples/compile-fixture.json
           ./gc-context compile-resolved-fixture < examples/resolved-fixture.json
           ./gc-context lab demo
+          scripts/check-accounts.sh docker
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'

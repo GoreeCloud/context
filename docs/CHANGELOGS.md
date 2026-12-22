@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.12 | Edition: 0.1.0 planning | Last edited: 2026-12-22T12:51:17+00:00
+Document revision: rev.13 | Edition: 0.1.0 planning | Last edited: 2026-12-22T18:00:58+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -30,3 +30,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-22: `gc-context lab mcp` adds a stateless MCP `2026-07-28` interface with one read-only tool. It uses only the standard library. No release.
 
 2026-12-22: the lab keeps root, issuer and agent keys in separate stores with separate unlock files. Behavior change: `-wrapping-key-file` is replaced by `-keys` and `-agent-key-file`, and lab homes made earlier must be created again. No release.
+
+2026-12-22: the lab's jobs can run under separate accounts. New commands: `split`, `newkey`, `approve`, `deliver` and `forget`, and `init -socket`. `rotate` and `retire` now also print retired key IDs. CI runs the account check in an empty container. No release.

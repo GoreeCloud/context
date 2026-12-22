@@ -85,7 +85,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.3 | Edition: 0.1.0 development | Last edited: 2026-12-22T13:09:19+00:00
+Document revision: rev.4 | Edition: 0.1.0 development | Last edited: 2026-12-22T18:33:34+00:00
 
 ## Connecting an AI program
 
@@ -107,3 +107,45 @@ To check it without an AI program, send one request yourself:
 ```bash
 echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | ./gc-context lab mcp -home ~/ctxlab -agent-key-file ~/ctxlab-keys/agent.key
 ```
+
+## Running each job under its own account
+
+This is for people who manage Linux accounts. The lab does not create any.
+
+You need four accounts: one each for the service, the issuer, the root and the agent. You also need two groups:
+
+- **readers** may read the source folder: the service and the issuer.
+- **callers** may reach the service: the issuer, the root and the agent.
+
+Make a folder for the socket that belongs to the service's account and the callers group, with mode 0750. Put it somewhere only an administrator can write, such as `/run`. In a shared place like `/tmp`, another user could make it first and pose as the service, so Context refuses to use it there. Then, as an administrator:
+
+```bash
+./gc-context lab init  -home /srv/ctx/service -keys /srv/ctx/keys -source /srv/ctx/files -socket /run/gc-context/context.sock
+./gc-context lab split -home /srv/ctx/service -duty root   -to /srv/ctx/root
+./gc-context lab split -home /srv/ctx/service -duty issuer -to /srv/ctx/issuer
+./gc-context lab split -home /srv/ctx/service -duty agent  -to /srv/ctx/agent
+```
+
+Put each `.key` file in a private folder of its own. Then give each account its folder and its key file with `chown -R`. From then on, each account uses the commands above with its own `-home`.
+
+Only the root's account can approve a new key, and the private key stays where it was made:
+
+```bash
+# As the agent or the issuer
+gc-context lab newkey  -home AGENT_FOLDER -keys AGENT_KEYS -role agent > request.json
+# As the root
+gc-context lab approve -home ROOT_FOLDER  -keys ROOT_KEYS  -role agent -request request.json
+gc-context lab retire  -home ROOT_FOLDER  -keys ROOT_KEYS  -role agent
+# As the agent or the issuer, with the key that retire printed
+gc-context lab forget  -home AGENT_FOLDER -keys AGENT_KEYS -role agent -key RETIRED_KEY
+```
+
+For a catalog or acquisition key, run `issue` between `approve` and `retire`. If a key list did not reach the service, the root runs `deliver`. Do that within 30 days. A key list that expires before it arrives cannot be delivered, and the lab must then be set up again.
+
+To check all of this without creating accounts, run:
+
+```bash
+scripts/check-accounts.sh podman
+```
+
+It builds a test program and runs it in an empty container with no network. Inside, each job runs as a different user. `docker` works too.
