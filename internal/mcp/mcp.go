@@ -15,6 +15,7 @@ import (
 	"io"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/GoreeCloud/context/internal/strictjson"
@@ -27,7 +28,6 @@ const (
 	maxLine     = 256 * 1024
 	maxParallel = 4
 	cacheMillis = 3600000
-	drain       = 5 * time.Second
 
 	metaPrefix = "io.modelcontextprotocol/"
 
@@ -38,6 +38,9 @@ const (
 	codeInternal    = -32603
 	codeUnsupported = -32022
 )
+
+// drain is how long accepted calls may take to finish after the input closes.
+var drain = 5 * time.Second
 
 // Result is what a tool returns. A failed call is a normal result with IsError
 // set, so the model can read why.
@@ -75,20 +78,35 @@ type object map[string]json.RawMessage
 type conn struct {
 	s      *Server
 	out    io.Writer
-	mu     sync.Mutex // Guards out, active and calls.
+	outMu  sync.Mutex // Guards out. Held during a write, which a client can stall.
+	broken atomic.Bool
+	mu     sync.Mutex // Guards active and calls. Never held during a write.
 	active map[string]*running
 	calls  []time.Time
 	slots  chan struct{}
 	wg     sync.WaitGroup
-	broken bool
 }
 
 // Serve handles messages until in ends or ctx is done. Each request is judged
 // on its own content; nothing is remembered from earlier ones except limits.
+//
+// It returns when ctx is done even if the client has stopped reading. A write
+// may then still be waiting, so the caller should exit or close out.
 func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	c := &conn{s: s, out: out, active: map[string]*running{}, slots: make(chan struct{}, maxParallel)}
+	ended := make(chan error, 1)
+	go func() { ended <- c.loop(ctx, in) }()
+	select {
+	case e := <-ended:
+		return e
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+func (c *conn) loop(ctx context.Context, in io.Reader) error {
 	type item struct {
 		line []byte
 		long bool
@@ -119,7 +137,7 @@ func (s *Server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			} else if len(bytes.TrimSpace(i.line)) != 0 {
 				c.message(ctx, i.line)
 			}
-			if c.isBroken() {
+			if c.broken.Load() {
 				return errors.New("the client stopped reading")
 			}
 			if i.err == nil {
@@ -160,21 +178,15 @@ func readLine(r *bufio.Reader) (line []byte, long bool, err error) {
 	}
 }
 
-func (c *conn) isBroken() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.broken
-}
-
 func (c *conn) write(v any) {
 	raw, e := json.Marshal(v)
 	if e != nil {
 		return
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.outMu.Lock()
+	defer c.outMu.Unlock()
 	if _, e = c.out.Write(append(raw, '\n')); e != nil {
-		c.broken = true
+		c.broken.Store(true)
 	}
 }
 

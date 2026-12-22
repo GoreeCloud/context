@@ -347,6 +347,85 @@ func TestEndings(t *testing.T) {
 	}
 }
 
+// stalled is a client that keeps the connection open but never reads.
+type stalled struct{ entered chan struct{} }
+
+func (s stalled) Write([]byte) (int, error) {
+	select {
+	case s.entered <- struct{}{}:
+	default:
+	}
+	select {}
+}
+
+func TestStalledClientCannotKeepTheServer(t *testing.T) {
+	defer func(d time.Duration) { drain = d }(drain)
+	drain = 50 * time.Millisecond
+	var n atomic.Int32
+	finish := func(name string, done chan error) {
+		t.Helper()
+		select {
+		case e := <-done:
+			if e != nil {
+				t.Errorf("%s: %v", name, e)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: still running", name)
+		}
+	}
+	serve := func(ctx context.Context, in io.Reader, out stalled) chan error {
+		done := make(chan error, 1)
+		go func() { done <- server(&n, nil).Serve(ctx, in, out) }()
+		<-out.entered
+		return done
+	}
+	// A tool answer is stuck and the input closes.
+	pr, pw := io.Pipe()
+	out := stalled{make(chan struct{}, 1)}
+	go func() { _, _ = io.WriteString(pw, request("1", "tools/call", `,"name":"echo"`)+"\n") }()
+	done := serve(context.Background(), pr, out)
+	_ = pw.Close()
+	finish("input closed", done)
+	// An answer written by the reading loop itself is stuck and a stop is asked.
+	ctx, stop := context.WithCancel(context.Background())
+	done = serve(ctx, io.MultiReader(strings.NewReader(request("1", "tools/list", "")+"\n"), blocked{}), stalled{make(chan struct{}, 1)})
+	stop()
+	finish("stop asked", done)
+}
+
+func TestCancelWorksWhileAnAnswerIsStuck(t *testing.T) {
+	var n atomic.Int32
+	waiting, cancelled := make(chan struct{}), make(chan struct{})
+	s := server(&n, func(ctx context.Context) Result {
+		if n.Load() == 1 {
+			close(waiting)
+			<-ctx.Done()
+			close(cancelled)
+		}
+		return Result{Text: "x"}
+	})
+	pr, pw := io.Pipe()
+	out := stalled{make(chan struct{}, 1)}
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() { _ = s.Serve(ctx, pr, out) }()
+	send := func(line string) {
+		if _, e := io.WriteString(pw, line+"\n"); e != nil {
+			t.Error(e)
+		}
+	}
+	send(request("1", "tools/call", `,"name":"echo"`))
+	<-waiting
+	send(request("2", "tools/call", `,"name":"echo"`))
+	<-out.entered
+	send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`)
+	select {
+	case <-cancelled:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancel was not handled")
+	}
+}
+
 type blocked struct{}
 
 func (blocked) Read([]byte) (int, error) { select {} }
