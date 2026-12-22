@@ -26,26 +26,26 @@ const (
 )
 
 type Scope struct {
-	Workspace string
-	Project   string
-	Platform  string
+	Workspace string `json:"workspace"`
+	Project   string `json:"project,omitempty"`
+	Platform  string `json:"platform,omitempty"`
 }
 type Clause struct {
-	Ref         compiler.Ref
-	Scope       Scope
-	Tier        Tier
-	Topic       string
-	Value       string // Trusted classification of mutually exclusive values for a topic.
-	SHA256      string
-	EffectiveAt int64
-	Founder     bool // Trusted issuer attestation, never inferred from document text.
-	Supersedes  []compiler.Ref
+	Ref         compiler.Ref   `json:"ref"`
+	Scope       Scope          `json:"scope"`
+	Tier        Tier           `json:"tier"`
+	Topic       string         `json:"topic"`
+	Value       string         `json:"value"` // Trusted classification of mutually exclusive values for a topic.
+	SHA256      string         `json:"sha256"`
+	EffectiveAt int64          `json:"effective_at"`
+	Founder     bool           `json:"founder,omitempty"` // Trusted issuer attestation, never inferred from document text.
+	Supersedes  []compiler.Ref `json:"supersedes,omitempty"`
 }
 type Manifest struct {
-	Workspace      string
-	ExpiresAt      int64
-	RequiredTopics []string
-	Clauses        []Clause
+	Workspace      string   `json:"workspace"`
+	ExpiresAt      int64    `json:"expires_at"`
+	RequiredTopics []string `json:"required_topics"`
+	Clauses        []Clause `json:"clauses"`
 }
 type Decision struct {
 	Ref    compiler.Ref
@@ -240,4 +240,16 @@ func BindCatalog(m Manifest, q Scope, c resolver.Catalog, now time.Time) (resolv
 	c.Required = append([]compiler.Ref(nil), r.Required...)
 	c.Platform = q.Platform
 	return c, nil
+}
+
+// NextChange returns the earliest future time at which a clause applicable to q
+// takes effect, or zero when none is pending.
+func NextChange(m Manifest, q Scope, now time.Time) int64 {
+	next := int64(0)
+	for _, c := range m.Clauses {
+		if applies(c.Scope, q) && c.EffectiveAt > now.Unix() && (next == 0 || c.EffectiveAt < next) {
+			next = c.EffectiveAt
+		}
+	}
+	return next
 }

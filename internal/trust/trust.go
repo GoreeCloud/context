@@ -136,6 +136,18 @@ func SignRequest(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
 func SignAcquisition(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
 	return sign(key, "acquisition", raw)
 }
+
+// SignAuthority and VerifyAuthority cover instruction classifications. They are
+// consumed by the catalog issuer, never by the request verifier.
+func SignAuthority(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
+	return sign(key, "authority", raw)
+}
+func VerifyAuthority(key ed25519.PublicKey, e Envelope, out any) error {
+	if len(key) != ed25519.PublicKeySize || !verify(key, "authority", e, out) {
+		return ErrDenied
+	}
+	return nil
+}
 func window(now, issued, expiry, ttl int64) bool {
 	return issued > 0 && issued <= now && expiry > now && expiry > issued && expiry-issued <= ttl
 }
