@@ -111,11 +111,26 @@ func TestBindAndCompile(t *testing.T) {
 	if e != nil || len(bound.Required) != 1 || len(c.Required) != 0 {
 		t.Fatal("bind", e)
 	}
-	req := resolver.Request{Principal: "agent", Destination: "local", Workspace: "w", Project: "p", Budget: 64}
+	req := resolver.Request{Principal: "agent", Destination: "local", Workspace: "w", Project: "p", Platform: "linux", Budget: 64}
 	snapshots := []resolver.Snapshot{{Ref: a.Ref, Content: "a exact"}, {Ref: b.Ref, Content: "b exact"}}
 	p, e := resolver.CompileComplete(bound, req, snapshots, now)
 	if e != nil || len(p.Entries) != 1 || p.Entries[0].Content != "a exact" || !p.Entries[0].Required {
 		t.Fatalf("%+v %v", p, e)
+	}
+	if bound.Platform != "linux" || c.Platform != "" {
+		t.Fatal("platform not bound, or caller catalog changed")
+	}
+	for _, platform := range []string{"", "android", "Linux"} {
+		other := req
+		other.Platform = platform
+		if p, e := resolver.CompileComplete(bound, other, snapshots, now); e == nil || len(p.Entries) != 0 {
+			t.Fatalf("served platform %q from a linux catalog", platform)
+		}
+	}
+	rebind := bound
+	rebind.Platform = "android"
+	if _, e = BindCatalog(m, q, rebind, now); e == nil {
+		t.Fatal("platform rebound")
 	}
 	req.Budget = 1
 	if p, e = resolver.CompileComplete(bound, req, snapshots, now); e == nil || len(p.Entries) != 0 {

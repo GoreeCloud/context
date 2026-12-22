@@ -202,7 +202,9 @@ func Resolve(m Manifest, q Scope, now time.Time) (Resolution, error) {
 // Sign the resulting catalog through the separately trusted issuer afterward.
 func BindCatalog(m Manifest, q Scope, c resolver.Catalog, now time.Time) (resolver.Catalog, error) {
 	var empty resolver.Catalog
-	if c.Workspace != q.Workspace || c.Project != q.Project {
+	// Clauses were selected for one platform; bind it so the signed catalog
+	// cannot serve an agent on another platform.
+	if c.Workspace != q.Workspace || c.Project != q.Project || (c.Platform != "" && c.Platform != q.Platform) {
 		return empty, ErrConflict
 	}
 	r, e := Resolve(m, q, now)
@@ -236,5 +238,6 @@ func BindCatalog(m Manifest, q Scope, c resolver.Catalog, now time.Time) (resolv
 		}
 	}
 	c.Required = append([]compiler.Ref(nil), r.Required...)
+	c.Platform = q.Platform
 	return c, nil
 }

@@ -23,6 +23,7 @@ jobs:
           go test -race -cover ./...
           go build ./cmd/gc-context
           ./gc-context compile-fixture < examples/compile-fixture.json
+          ./gc-context compile-resolved-fixture < examples/resolved-fixture.json
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'

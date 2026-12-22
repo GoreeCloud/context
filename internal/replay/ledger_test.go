@@ -120,3 +120,38 @@ func TestCrossProcess(t *testing.T) {
 		t.Fatal("child nonce not persisted")
 	}
 }
+
+func TestCheckDoesNotConsume(t *testing.T) {
+	d := t.TempDir()
+	if e := os.Chmod(d, 0700); e != nil {
+		t.Fatal(e)
+	}
+	l, e := Init(d, 1000)
+	if e != nil {
+		t.Fatal(e)
+	}
+	s, n := hash("scope"), hash("nonce")
+	for i := 0; i < 2; i++ {
+		if e = l.Check(s, n, 1100, 1000); e != nil {
+			t.Fatal("check consumed the nonce", e)
+		}
+	}
+	if e = l.Consume(s, n, 1100, 1000); e != nil {
+		t.Fatal(e)
+	}
+	if l.Check(s, n, 1100, 1000) == nil {
+		t.Fatal("consumed nonce reported available")
+	}
+	if l.Check(hash("other"), n, 1100, 1000) != nil {
+		t.Fatal("scopes are not independent")
+	}
+	if l.Check(s, hash("new"), 1100, 999) == nil || l.Check(s, "bad", 1100, 1000) == nil || l.Check(s, hash("new"), 1000, 1000) == nil {
+		t.Fatal("invalid check accepted")
+	}
+	if e = os.WriteFile(filepath.Join(d, "replay.json"), []byte("corrupt"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if l.Check(s, hash("new"), 1100, 1000) == nil {
+		t.Fatal("corrupt ledger accepted")
+	}
+}

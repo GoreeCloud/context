@@ -143,6 +143,27 @@ func Open(dir string) (*Ledger, error) {
 	return l, nil
 }
 
+// Check reports whether a nonce could still be consumed, without recording it.
+// Callers use it to refuse replays before doing work. Only Consume is decisive.
+func (l *Ledger) Check(scope, nonce string, expiry, now int64) error {
+	if !valid(scope) || !valid(nonce) || now <= 0 || expiry <= now || expiry-now > 300 {
+		return ErrDenied
+	}
+	f, e := l.lock()
+	if e != nil {
+		return e
+	}
+	defer unlock(f)
+	s, e := l.read()
+	if e != nil || now < s.HighWater {
+		return ErrDenied
+	}
+	if _, ok := s.Entries[hash(scope+":"+nonce)]; ok {
+		return ErrDenied
+	}
+	return nil
+}
+
 // Consume durably records a nonce before a caller can disclose a package.
 // State loss or corrupt data fails closed. Backup rollback is not detectable.
 func (l *Ledger) Consume(scope, nonce string, expiry, now int64) error {

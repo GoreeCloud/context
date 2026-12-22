@@ -29,6 +29,7 @@ func TestAuthorityToSignedCompilation(t *testing.T) {
 		t.Fatal(e)
 	}
 	s.c.Catalog = bound
+	s.r.Request.Platform = "linux"
 	v, cat, req := s.envelopes(t)
 	p, e := v.Compile(cat, req, s.snapshots, n)
 	if e != nil || len(p.Entries) != 2 || !p.Entries[0].Required || p.Entries[0].Content != "required" {

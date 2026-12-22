@@ -30,17 +30,17 @@ type Metadata struct {
 	Size   int    `json:"size"`
 }
 type Binding struct {
-	Ref          compiler.Ref
-	RelativePath string
-	Expected     Metadata
+	Ref          compiler.Ref `json:"ref"`
+	RelativePath string       `json:"relative_path"`
+	Expected     Metadata     `json:"expected"`
 }
 type Manifest struct {
-	Source    string
-	Workspace string
-	Project   string
-	IssuedAt  int64
-	ExpiresAt int64
-	Bindings  []Binding
+	Source    string    `json:"source"`
+	Workspace string    `json:"workspace"`
+	Project   string    `json:"project"`
+	IssuedAt  int64     `json:"issued_at"`
+	ExpiresAt int64     `json:"expires_at"`
+	Bindings  []Binding `json:"bindings"`
 }
 
 // Backend may only implement a scoped snapshot read. The caller must provide

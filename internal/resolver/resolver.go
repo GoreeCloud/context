@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -36,9 +37,13 @@ type Grant struct {
 	MaxBudget   int            `json:"max_budget"`
 	Records     []compiler.Ref `json:"records"`
 }
+
+// Platform is empty for a platform-neutral catalog. Otherwise instruction
+// authority was resolved for that platform and only it may be served.
 type Catalog struct {
 	Workspace string         `json:"workspace"`
 	Project   string         `json:"project"`
+	Platform  string         `json:"platform,omitempty"`
 	Sources   []Source       `json:"sources"`
 	Required  []compiler.Ref `json:"required"`
 	Grants    []Grant        `json:"grants"`
@@ -48,6 +53,7 @@ type Request struct {
 	Destination string `json:"destination"`
 	Workspace   string `json:"workspace"`
 	Project     string `json:"project"`
+	Platform    string `json:"platform,omitempty"`
 	Budget      int    `json:"budget"`
 }
 type Snapshot struct {
@@ -95,9 +101,38 @@ func CompileComplete(c Catalog, q Request, snapshots []Snapshot, now time.Time) 
 	return compile(c, q, snapshots, now, true)
 }
 
-func compile(c Catalog, q Request, snapshots []Snapshot, now time.Time, complete bool) (compiler.Package, error) {
-	empty := compiler.Package{}
-	if !id(c.Workspace) || !id(c.Project) || len(c.Sources) > compiler.MaxRecords || len(c.Grants) > compiler.MaxRecords || len(c.Required) > compiler.MaxRecords || len(snapshots) > compiler.MaxRecords || now.IsZero() {
+// decision is the outcome of validating a catalog and matching one request.
+type decision struct {
+	pins    map[compiler.Ref]Pin
+	allowed map[compiler.Ref]bool
+	grant   Grant
+}
+
+// Permitted returns the exact pins a request may receive, in stable order. It
+// lets an operator plan source reads without reading ungranted records. It is
+// not a disclosure decision: Compile repeats every check on the content.
+func Permitted(c Catalog, q Request, now time.Time) ([]Pin, error) {
+	d, e := authorize(c, q, now)
+	if e != nil {
+		return nil, e
+	}
+	out := make([]Pin, 0, len(d.allowed))
+	for r := range d.allowed {
+		out = append(out, d.pins[r])
+	}
+	sort.Slice(out, func(i, j int) bool {
+		a, b := out[i].Ref, out[j].Ref
+		if a.Source != b.Source {
+			return a.Source < b.Source
+		}
+		return a.ID < b.ID // Unique per source within a valid catalog.
+	})
+	return out, nil
+}
+
+func authorize(c Catalog, q Request, now time.Time) (decision, error) {
+	empty := decision{}
+	if !id(c.Workspace) || !id(c.Project) || (c.Platform != "" && !id(c.Platform)) || len(c.Sources) > compiler.MaxRecords || len(c.Grants) > compiler.MaxRecords || len(c.Required) > compiler.MaxRecords || now.IsZero() {
 		return empty, ErrCatalog
 	}
 	pins := map[compiler.Ref]Pin{}
@@ -146,11 +181,10 @@ func compile(c Catalog, q Request, snapshots []Snapshot, now time.Time, complete
 		grants[k] = g
 	}
 	g, ok := grants[[2]string{q.Principal, q.Destination}]
-	if !ok || q.Workspace != c.Workspace || q.Project != c.Project || q.Budget < 1 || q.Budget > g.MaxBudget || now.Unix() >= g.ValidUntil {
+	if !ok || q.Workspace != c.Workspace || q.Project != c.Project || q.Platform != c.Platform || q.Budget < 1 || q.Budget > g.MaxBudget || now.Unix() >= g.ValidUntil {
 		return empty, ErrDenied
 	}
 	allowed := map[compiler.Ref]bool{}
-	sources := map[string]bool{}
 	for _, r := range g.Records {
 		if g.External && !pins[r].ExternalAllowed {
 			continue
@@ -159,30 +193,45 @@ func compile(c Catalog, q Request, snapshots []Snapshot, now time.Time, complete
 			return empty, ErrDenied
 		}
 		allowed[r] = true
-		sources[r.Source] = true
 	}
 	for r := range required {
 		if !allowed[r] {
 			return empty, ErrDenied
 		}
 	}
+	return decision{pins: pins, allowed: allowed, grant: g}, nil
+}
+
+func compile(c Catalog, q Request, snapshots []Snapshot, now time.Time, complete bool) (compiler.Package, error) {
+	empty := compiler.Package{}
+	if len(snapshots) > compiler.MaxRecords {
+		return empty, ErrCatalog
+	}
+	d, e := authorize(c, q, now)
+	if e != nil {
+		return empty, e
+	}
 	records := []compiler.Record{}
 	seen := map[compiler.Ref]bool{}
 	for _, s := range snapshots {
-		if !allowed[s.Ref] {
+		if !d.allowed[s.Ref] {
 			continue
 		}
-		p := pins[s.Ref]
+		p := d.pins[s.Ref]
 		if seen[s.Ref] || len(s.Content) > compiler.MaxContentBytes || !utf8.ValidString(s.Content) || Hash(s.Content) != p.SHA256 {
 			return empty, ErrDenied
 		}
 		seen[s.Ref] = true
 		records = append(records, compiler.Record{Ref: s.Ref, Workspace: c.Workspace, Project: c.Project, Kind: p.Kind, Content: s.Content, ExternalAllowed: p.ExternalAllowed})
 	}
-	if complete && len(seen) != len(allowed) {
+	if complete && len(seen) != len(d.allowed) {
 		return empty, ErrDenied
 	}
-	policy := compiler.Policy{Workspace: c.Workspace, Project: c.Project, Required: c.Required, External: g.External, ContentBudget: q.Budget}
+	policy := compiler.Policy{Workspace: c.Workspace, Project: c.Project, Required: c.Required, External: d.grant.External, ContentBudget: q.Budget}
+	sources := map[string]bool{}
+	for r := range d.allowed {
+		sources[r.Source] = true
+	}
 	for s := range sources {
 		policy.AllowedSources = append(policy.AllowedSources, s)
 	}

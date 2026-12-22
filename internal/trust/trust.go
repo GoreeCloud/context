@@ -13,6 +13,7 @@ import (
 
 	"github.com/GoreeCloud/context/internal/compiler"
 	"github.com/GoreeCloud/context/internal/resolver"
+	"github.com/GoreeCloud/context/internal/source"
 	"github.com/GoreeCloud/context/internal/strictjson"
 )
 
@@ -39,14 +40,27 @@ type RequestPayload struct {
 	ExpiresAt     int64            `json:"expires_at"`
 	Request       resolver.Request `json:"request"`
 }
+
+// AcquisitionPayload authorizes reading exact source revisions for one catalog.
+// The manifest carries its own short lease.
+type AcquisitionPayload struct {
+	Audience      string          `json:"audience"`
+	CatalogDigest string          `json:"catalog_digest"`
+	Manifest      source.Manifest `json:"manifest"`
+}
+
+// AcquisitionKey is optional. When set it must differ from the other keys, so
+// neither an agent nor a manifest refresher can act as the catalog issuer.
 type Config struct {
 	Audience             string
 	CatalogKey           ed25519.PublicKey
 	AgentKey             ed25519.PublicKey
+	AcquisitionKey       ed25519.PublicKey
 	Principal            string
 	CurrentCatalogDigest string
 }
 type ReplayGuard interface {
+	Check(scope, nonce string, expiry, now int64) error
 	Consume(scope, nonce string, expiry, now int64) error
 }
 
@@ -89,6 +103,10 @@ func New(c Config) (*Verifier, error) {
 	if !identifier(c.Audience) || !identifier(c.Principal) || !hexDigest(c.CurrentCatalogDigest) || len(c.CatalogKey) != ed25519.PublicKeySize || len(c.AgentKey) != ed25519.PublicKeySize || c.CatalogKey.Equal(c.AgentKey) {
 		return nil, ErrDenied
 	}
+	if len(c.AcquisitionKey) != 0 && (len(c.AcquisitionKey) != ed25519.PublicKeySize || c.AcquisitionKey.Equal(c.CatalogKey) || c.AcquisitionKey.Equal(c.AgentKey)) {
+		return nil, ErrDenied
+	}
+	c.AcquisitionKey = append(ed25519.PublicKey(nil), c.AcquisitionKey...)
 	c.CatalogKey = append(ed25519.PublicKey(nil), c.CatalogKey...)
 	c.AgentKey = append(ed25519.PublicKey(nil), c.AgentKey...)
 	return &Verifier{cfg: c, used: map[string]int64{}}, nil
@@ -102,7 +120,7 @@ func verify(key ed25519.PublicKey, domain string, e Envelope, out any) bool {
 	return len(e.Payload) > 0 && len(e.Payload) <= MaxPayload && len(e.Signature) == ed25519.SignatureSize && ed25519.Verify(key, message(domain, e.Payload), e.Signature) && strictjson.Decode(e.Payload, out) == nil
 }
 
-// SignCatalog and SignRequest are local issuer helpers. Never persist private keys here.
+// SignCatalog, SignRequest and SignAcquisition are local issuer helpers. Never persist private keys here.
 func sign(key ed25519.PrivateKey, domain string, raw []byte) (Envelope, error) {
 	if len(key) != ed25519.PrivateKeySize || len(raw) == 0 || len(raw) > MaxPayload {
 		return Envelope{}, ErrDenied
@@ -115,46 +133,103 @@ func SignCatalog(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
 func SignRequest(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
 	return sign(key, "request", raw)
 }
+func SignAcquisition(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
+	return sign(key, "acquisition", raw)
+}
 func window(now, issued, expiry, ttl int64) bool {
 	return issued > 0 && issued <= now && expiry > now && expiry > issued && expiry-issued <= ttl
 }
 
-// Compile verifies exact signed bytes, identity binding, audience, current
-// digest and validity windows. A nonce is consumed once a package is returned.
-// The replay guard is process-local; restart-safe protection remains pending.
-func (v *Verifier) Compile(catalog, request Envelope, snapshots []resolver.Snapshot, now time.Time) (compiler.Package, error) {
-	empty := compiler.Package{}
-	if v == nil || now.IsZero() || len(v.cfg.CatalogKey) != ed25519.PublicKeySize || len(v.cfg.AgentKey) != ed25519.PublicKeySize || v.used == nil {
-		return empty, ErrDenied
-	}
+// open verifies both envelopes and their mutual binding. No nonce is consumed.
+func (v *Verifier) open(catalog, request Envelope, now time.Time) (CatalogPayload, RequestPayload, error) {
 	var c CatalogPayload
 	var r RequestPayload
+	deny := func() (CatalogPayload, RequestPayload, error) { return CatalogPayload{}, RequestPayload{}, ErrDenied }
+	if v == nil || now.IsZero() || len(v.cfg.CatalogKey) != ed25519.PublicKeySize || len(v.cfg.AgentKey) != ed25519.PublicKeySize || v.used == nil {
+		return deny()
+	}
 	n := now.Unix()
 	if !verify(v.cfg.CatalogKey, "catalog", catalog, &c) || Digest(catalog.Payload) != v.cfg.CurrentCatalogDigest || c.Audience != v.cfg.Audience || !window(n, c.IssuedAt, c.ExpiresAt, 3600) {
-		return empty, ErrDenied
+		return deny()
 	}
 	if !verify(v.cfg.AgentKey, "request", request, &r) || r.Audience != v.cfg.Audience || r.CatalogDigest != v.cfg.CurrentCatalogDigest || r.Request.Principal != v.cfg.Principal || !hexDigest(r.Nonce) || !window(n, r.IssuedAt, r.ExpiresAt, 300) || r.ExpiresAt > c.ExpiresAt {
-		return empty, ErrDenied
+		return deny()
 	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
+	return c, r, nil
+}
+
+func (v *Verifier) scope() string {
+	return Digest([]byte(v.cfg.Audience + "\x00" + v.cfg.Principal + "\x00" + hex.EncodeToString(v.cfg.AgentKey)))
+}
+
+// unused reports whether a nonce is still available. The caller holds v.mu.
+func (v *Verifier) unused(nonce string, n int64) bool {
 	for k, exp := range v.used {
 		if exp <= n {
 			delete(v.used, k)
 		}
 	}
-	if _, ok := v.used[r.Nonce]; ok || len(v.used) >= MaxReplayEntries {
+	_, ok := v.used[nonce]
+	return !ok && len(v.used) < MaxReplayEntries
+}
+
+// Plan is what a verified, unused request is permitted to read.
+type Plan struct {
+	Workspace string
+	Project   string
+	Pins      []resolver.Pin
+}
+
+// Plan authorizes source reads for a request before any read happens. It does
+// not consume the nonce or permit disclosure; Compile must still succeed.
+func (v *Verifier) Plan(catalog, request Envelope, now time.Time) (Plan, error) {
+	c, r, e := v.open(catalog, request, now)
+	if e != nil {
+		return Plan{}, ErrDenied
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.unused(r.Nonce, now.Unix()) || (v.guard != nil && v.guard.Check(v.scope(), r.Nonce, r.ExpiresAt, now.Unix()) != nil) {
+		return Plan{}, ErrDenied
+	}
+	pins, e := resolver.Permitted(c.Catalog, r.Request, now)
+	if e != nil {
+		return Plan{}, ErrDenied
+	}
+	return Plan{Workspace: c.Catalog.Workspace, Project: c.Catalog.Project, Pins: pins}, nil
+}
+
+// Acquisition verifies a signed source manifest bound to the current catalog.
+// Bindings are not compared with catalog pins here; the caller must do that.
+func (v *Verifier) Acquisition(e Envelope, now time.Time) (source.Manifest, error) {
+	var p AcquisitionPayload
+	if v == nil || now.IsZero() || len(v.cfg.AcquisitionKey) != ed25519.PublicKeySize || !verify(v.cfg.AcquisitionKey, "acquisition", e, &p) || p.Audience != v.cfg.Audience || p.CatalogDigest != v.cfg.CurrentCatalogDigest || !window(now.Unix(), p.Manifest.IssuedAt, p.Manifest.ExpiresAt, 300) {
+		return source.Manifest{}, ErrDenied
+	}
+	return p.Manifest, nil
+}
+
+// Compile verifies exact signed bytes, identity binding, audience, current
+// digest and validity windows. A nonce is consumed once a package is returned.
+// Without a durable guard, replay protection is process-local.
+func (v *Verifier) Compile(catalog, request Envelope, snapshots []resolver.Snapshot, now time.Time) (compiler.Package, error) {
+	empty := compiler.Package{}
+	c, r, e := v.open(catalog, request, now)
+	if e != nil {
+		return empty, ErrDenied
+	}
+	n := now.Unix()
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !v.unused(r.Nonce, n) {
 		return empty, ErrDenied
 	}
 	out, e := resolver.CompileComplete(c.Catalog, r.Request, snapshots, now)
 	if e != nil {
 		return empty, ErrDenied
 	}
-	if v.guard != nil {
-		scope := Digest([]byte(v.cfg.Audience + "\x00" + v.cfg.Principal + "\x00" + hex.EncodeToString(v.cfg.AgentKey)))
-		if v.guard.Consume(scope, r.Nonce, r.ExpiresAt, n) != nil {
-			return empty, ErrDenied
-		}
+	if v.guard != nil && v.guard.Consume(v.scope(), r.Nonce, r.ExpiresAt, n) != nil {
+		return empty, ErrDenied
 	}
 	v.used[r.Nonce] = r.ExpiresAt
 	return out, nil

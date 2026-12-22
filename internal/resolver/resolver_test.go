@@ -83,3 +83,35 @@ func TestDenied(t *testing.T) {
 		})
 	}
 }
+
+func TestPermitted(t *testing.T) {
+	c, q, _ := fixture()
+	p, e := Permitted(c, q, now)
+	if e != nil || len(p) != 2 || p[0].ID != "directive" || p[1].ID != "evidence" || p[1].SHA256 != Hash("evidence") {
+		t.Fatalf("%+v %v", p, e)
+	}
+	q.Destination = "remote"
+	if p, e = Permitted(c, q, now); e != nil || len(p) != 1 || p[0].ID != "directive" {
+		t.Fatalf("local-only record planned for an external destination: %+v %v", p, e)
+	}
+	q.Destination = "other"
+	if p, e = Permitted(c, q, now); !errors.Is(e, ErrDenied) || p != nil {
+		t.Fatalf("%+v %v", p, e)
+	}
+}
+
+func TestPlatformBinding(t *testing.T) {
+	for _, tc := range []struct {
+		catalog, request string
+		want             error
+	}{
+		{"", "", nil}, {"linux", "linux", nil}, {"linux", "", ErrDenied}, {"linux", "android", ErrDenied}, {"", "linux", ErrDenied}, {"bad platform", "bad platform", ErrCatalog},
+	} {
+		c, q, s := fixture()
+		c.Platform, q.Platform = tc.catalog, tc.request
+		p, e := Compile(c, q, s, now)
+		if !errors.Is(e, tc.want) || (tc.want != nil && len(p.Entries) != 0) {
+			t.Fatalf("%q/%q: %+v %v", tc.catalog, tc.request, p, e)
+		}
+	}
+}

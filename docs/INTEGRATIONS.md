@@ -4,8 +4,10 @@ Planned interfaces: REST/OpenAPI, JSON Schema, stateless MCP, CLI, SDK and event
 
 Separate read/propose/approve/delete scopes, respect source ACLs, external processing consent, source revision and connector isolation. Keep core non-generative paths and import/export fallback.
 
-Document revision: rev.3 | Edition: 0.1.0 planning | Last edited: 2026-12-21T16:50:13+00:00
+Document revision: rev.4 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:10:19+00:00
 
 Existing AI memory and Nexus read/passport contracts inspected; see [foundation](FOUNDATION.md). No connector or transport qualified.
 
 Resolver treats catalog and identity assertion as trusted operator input, not an authorization token. Identity/Mesh contracts must supply verified principal, scope and fresh grants; no live integration.
+
+Source reads go through the `source.Backend` interface. An integration must supply its own scoped, read-only credential and honor cancellation and byte limits. No backend is included or qualified.
