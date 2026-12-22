@@ -29,6 +29,8 @@ const (
 
 var outputSchema = json.RawMessage(`{"type":"object","properties":{"entries":{"type":"array","items":{"type":"object","properties":{"source":{"type":"string"},"id":{"type":"string"},"revision":{"type":"string"},"kind":{"type":"string"},"content":{"type":"string"},"required":{"type":"boolean"}},"required":["source","id","revision","kind","content","required"],"additionalProperties":false}},"content_bytes":{"type":"integer","minimum":0},"omitted_for_budget":{"type":"integer","minimum":0}},"required":["entries","content_bytes","omitted_for_budget"],"additionalProperties":false}`)
 
+const closing = "Now answer the user's question fully, using the facts in the reference files. Then make sure your answer follows the owner's rules."
+
 // readable lays a package out for a model. The owner's rules come last, because
 // in trials a small model followed them far more often there than anywhere else.
 // Every line of a file is quoted, so a file cannot pass for a rule or for the
@@ -52,6 +54,11 @@ func readable(p compiler.Package) string {
 	}
 	if rules.Len() > 0 {
 		out = append(out, "The owner's rules, which you must follow:\n"+strings.TrimRight(rules.String(), "\n"))
+	}
+	if files.Len() > 0 && rules.Len() > 0 {
+		// Without this, the same model sometimes applied a rule and forgot to
+		// answer.
+		out = append(out, closing)
 	}
 	if len(out) == 0 {
 		return "There are no rules or files for this request."

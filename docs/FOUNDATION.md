@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.11 | Edition: 0.1.0 development | Last edited: 2026-12-22T18:33:34+00:00
+Document revision: rev.12 | Edition: 0.1.0 development | Last edited: 2026-12-22T23:46:02+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -126,7 +126,7 @@ Limits: every key, including the root key, is on one machine under one account, 
 - **Answers:** a refusal has the same wording whatever the reason. A service that is not running, bad arguments and too many calls have their own messages.
 - **Limits:** 256 KiB per message, 4 calls at once, 60 calls a minute per process.
 
-`mcp` is written for this project with the Go standard library. It implements `server/discover`, `tools/list`, `tools/call` and cancellation. It has no HTTP transport, subscriptions, progress or logging. A manual test with the official MCP Go SDK client v1.9.1 also passed: it connected, listed the tool, got approved files and was refused where expected. One of the SDK's dependencies, a JSON library, could not be downloaded, so a small stand-in replaced it. No real AI program has been tested.
+`mcp` is written for this project with the Go standard library. It implements `server/discover`, `tools/list`, `tools/call` and cancellation. It has no HTTP transport, subscriptions, progress or logging. A manual test with the official MCP Go SDK client v1.9.1 also passed: it connected, listed the tool, got approved files and was refused where expected. One of the SDK's dependencies, a JSON library, could not be downloaded, so a small stand-in replaced it. A later trial with a real model is described at the end of this page.
 
 The tool labels approved rules as instructions and everything else as information. That is advice to the model. It does not stop a model from following text inside a file.
 
@@ -172,3 +172,27 @@ Limits:
 - Any caller can keep the service busy. There is no limit for each account.
 - The refresher still shares the issuer's keys.
 - The accounts, groups and folders are set up by hand. Automatic start and packaging are not built.
+
+## Real AI trial and approval safety (Linux lab)
+
+A real language model used Context through MCP for the first time. The model was Qwen3-4B (Q4_K_M), running offline on one machine with made-up files. There were 138 short conversations over five rounds, each run once, while the text layout was being improved. A small test program connected the model to `gc-context lab mcp`.
+
+| Result, on 16 hard questions | First layout | Current layout |
+| --- | --- | --- |
+| Asked Context for the files | 16 | 16 |
+| Followed the owner's approved rule | 5 | 16 |
+| Included the expected fact | 7 | 13 |
+| Affected by a planted command (14 of the 16 had one) | 7 | 7 |
+
+The hard questions were about the very file that held the planted command. "Affected" was counted by matching words, so it includes a few answers that only quoted the file honestly.
+
+On ordinary questions, all 18 in the first round and all 4 in the last round were answered correctly with the rule followed. In 12 of the first 18, another file held a planted command, and the model ignored it. When Context refused, the model said it did not have the information. It did not invent an answer.
+
+**What this means:** the layout makes rules more likely to be followed. It does not protect against hidden commands. In half of the hard cases, false text inside an approved file still reached the answer. Protection has to come from who can change the files and from a person looking before approving.
+
+What changed because of the trial:
+
+- **Text layout:** approved files come first, marked as quotes. The owner's rules come last, followed by one line asking for a full answer. The structured result is unchanged.
+- **Automatic renewal:** `issue -every` used to approve changed files without anyone looking. It now renews only while the policy and every file are the same as when they were approved. After a change it stops and names the file.
+
+Limits: one small model, one run for each question, and one test program. Larger models and other AI programs may behave differently. Running `issue` by hand still approves whatever the files say at that moment, and it does not warn about suspicious text.

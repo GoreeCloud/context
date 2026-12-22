@@ -30,7 +30,7 @@ Leave that running. In a second terminal:
 
 The answer contains the mandatory rule and the status file. The preference is left out, because it conflicts with a higher-ranked instruction.
 
-An approval lasts five minutes. Run `issue` again to renew it, or add `-every 2m` to keep renewing.
+An approval lasts five minutes. Run `issue` again to renew it, or add `-every 2m` to keep renewing while nothing changes.
 
 ## The key files
 
@@ -85,7 +85,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.4 | Edition: 0.1.0 development | Last edited: 2026-12-22T18:33:34+00:00
+Document revision: rev.5 | Edition: 0.1.0 development | Last edited: 2026-12-22T23:46:02+00:00
 
 ## Connecting an AI program
 
@@ -149,3 +149,9 @@ scripts/check-accounts.sh podman
 ```
 
 It builds a test program and runs it in an empty container with no network. Inside, each job runs as a different user. `docker` works too.
+
+## If automatic renewal stops
+
+`issue -every` stops when the policy or a file has changed since you started it. Open the file named in the message. If the change is right, run `issue` again.
+
+Do not approve files that other people can change without reading them first. An AI program can be misled by text inside an approved file.
