@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.5 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:33:46+00:00
+Document revision: rev.6 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:51:31+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -16,3 +16,5 @@ Document revision: rev.5 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:
 Behavior change for internal callers: `authority.BindCatalog` now binds the catalog to the platform it resolved, so requests must name that platform. `trust.ReplayGuard` gained a `Check` method.
 
 2026-12-22: read-only OpenCloud snapshot backend, and a catalog issuer that requires a separately signed instruction classification. No release.
+
+2026-12-22: OpenCloud backend can open a shared folder by ID and accepts multi-word app tokens. Added an opt-in live test. No release.

@@ -240,6 +240,9 @@ func TestConfigValidation(t *testing.T) {
 		"origin user": func(c *Config) { c.Origin = "https://u:p@cloud.example.test" }, "no host": func(c *Config) { c.Origin = "https://:443" },
 		"space traversal": func(c *Config) { c.SpaceID = ".." }, "space slash": func(c *Config) { c.SpaceID = "a/b" }, "no space": func(c *Config) { c.SpaceID = "" },
 		"whole space": func(c *Config) { c.Folder = "" }, "folder traversal": func(c *Config) { c.Folder = "GoreeCloud/../Private" },
+		"both folders": func(c *Config) { c.FolderID = space + "!node" }, "folder id other space": func(c *Config) { c.Folder, c.FolderID = "", "other!node" },
+		"folder id traversal": func(c *Config) { c.Folder, c.FolderID = "", space+"!../x" }, "folder id only space": func(c *Config) { c.Folder, c.FolderID = "", space+"!" },
+		"token padded": func(c *Config) { c.Token = secret + " " }, "user space": func(c *Config) { c.Username = "a b" },
 		"no user": func(c *Config) { c.Username = "" }, "user colon": func(c *Config) { c.Username = "a:b" },
 		"no token": func(c *Config) { c.Token = "" }, "token newline": func(c *Config) { c.Token = "a\r\nX: y" },
 	} {
@@ -258,5 +261,27 @@ func TestCredentialIsNotPrintable(t *testing.T) {
 		if strings.Contains(v, secret) || (v == e.Error() && strings.Contains(v, s.URL)) {
 			t.Fatal("credential or server exposed")
 		}
+	}
+}
+
+func TestFolderIDAndWordToken(t *testing.T) {
+	s, _ := start(t, func(w http.ResponseWriter, r *http.Request) {
+		if _, p, _ := r.BasicAuth(); p != "several plain words" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		good(w, "shared")
+	})
+	c := config(s)
+	c.Folder, c.FolderID, c.Token = "", space+"!folder-1", "several plain words"
+	b, e := New(c)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, body, e := b.Snapshot(context.Background(), "a/b.md", 10); e != nil || string(body) != "shared" {
+		t.Fatalf("%q %v", body, e)
+	}
+	if len(s.requests) != 1 || s.requests[0] != "GET /dav/spaces/"+space+"!folder-1/a/b.md" {
+		t.Fatalf("%v", s.requests)
 	}
 }

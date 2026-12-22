@@ -27,9 +27,13 @@ var ErrUnavailable = errors.New("opencloud snapshot unavailable")
 // Config is operator-supplied. Use a dedicated credential: Folder is enforced
 // here by the client, and does not narrow what the credential itself can read.
 type Config struct {
-	Origin   string // Exactly https://host or https://host:port.
-	SpaceID  string
-	Folder   string // Path inside the space, for example "GoreeCloud/Projects/Example".
+	Origin  string // Exactly https://host or https://host:port.
+	SpaceID string
+	// Set exactly one. Folder is a path inside the space, for example
+	// "GoreeCloud/Projects/Example". FolderID is the stable ID of a folder in
+	// that space, for an account that was only given a share of it.
+	Folder   string
+	FolderID string
 	Username string
 	Token    string
 	RootCAs  *x509.CertPool // Optional private CA. Nil uses system roots.
@@ -59,12 +63,13 @@ func spaceOK(s string) bool {
 	return true
 }
 
-func credentialOK(s string, colon bool) bool {
-	if len(s) == 0 || len(s) > 1024 {
+// Tokens may be several words and may contain a colon. User names may not.
+func credentialOK(s string, token bool) bool {
+	if len(s) == 0 || len(s) > 1024 || strings.TrimSpace(s) != s {
 		return false
 	}
 	for _, r := range s {
-		if r < 33 || r > 126 || (r == ':' && !colon) {
+		if r < 32 || r > 126 || (!token && (r == ' ' || r == ':')) {
 			return false
 		}
 	}
@@ -73,13 +78,22 @@ func credentialOK(s string, colon bool) bool {
 
 func New(c Config) (*Backend, error) {
 	u, err := url.Parse(c.Origin)
-	if err != nil || u.Hostname() == "" || c.Origin != "https://"+u.Host || !spaceOK(c.SpaceID) || !source.ValidPath(c.Folder) || !credentialOK(c.Username, false) || !credentialOK(c.Token, true) {
+	if err != nil || u.Hostname() == "" || c.Origin != "https://"+u.Host || !spaceOK(c.SpaceID) || (c.Folder == "") == (c.FolderID == "") || !credentialOK(c.Username, false) || !credentialOK(c.Token, true) {
+		return nil, ErrUnavailable
+	}
+	root := c.FolderID
+	if c.Folder != "" {
+		if !source.ValidPath(c.Folder) {
+			return nil, ErrUnavailable
+		}
+		root = c.SpaceID + "/" + c.Folder
+	} else if !nodeOK(c.SpaceID, c.FolderID) {
 		return nil, ErrUnavailable
 	}
 	user, token := c.Username, c.Token
 	return &Backend{
 		base:      url.URL{Scheme: "https", Host: u.Host},
-		prefix:    "/dav/spaces/" + c.SpaceID + "/" + c.Folder + "/",
+		prefix:    "/dav/spaces/" + root + "/",
 		space:     c.SpaceID,
 		authorize: func(r *http.Request) { r.SetBasicAuth(user, token) },
 		client: &http.Client{
@@ -110,8 +124,9 @@ func single(h http.Header, name string) string {
 	return ""
 }
 
-func (b *Backend) fileOK(id string) bool {
-	rest, ok := strings.CutPrefix(id, b.space+"!")
+// nodeOK requires an ID of the form space!node with the configured space.
+func nodeOK(space, id string) bool {
+	rest, ok := strings.CutPrefix(id, space+"!")
 	if !ok || len(rest) == 0 || len(rest) > 128 {
 		return false
 	}
@@ -155,7 +170,7 @@ func (b *Backend) Snapshot(ctx context.Context, relativePath string, maxBytes in
 		return fail()
 	}
 	m := source.Metadata{ETag: single(resp.Header, "ETag"), FileID: single(resp.Header, "OC-FileId"), SHA256: resolver.Hash(string(body)), Size: len(body)}
-	if !b.fileOK(m.FileID) || !source.ValidMetadata(m) {
+	if !nodeOK(b.space, m.FileID) || !source.ValidMetadata(m) {
 		return fail()
 	}
 	return m, body, nil
