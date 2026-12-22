@@ -4,11 +4,15 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/GoreeCloud/context/internal/lab"
 )
 
 // The published example must work with the documented commands.
@@ -85,6 +89,76 @@ func TestLabMCPCommand(t *testing.T) {
 	for _, bad := range [][]string{{"-nope"}, {"-h"}, {"-home", home}, {"-home", home, "-agent-key-file", agent, "-budget", "0"}, {"-home", home, "-agent-key-file", agent, "extra"}} {
 		if out, e = call(in, append([]string{"mcp"}, bad...)...); e == nil || out != "" {
 			t.Errorf("%v: %q %v", bad, out, e)
+		}
+	}
+}
+
+// One folder for each job, using the documented commands. The accounts
+// themselves are covered by scripts/check-accounts.sh.
+func TestLabSplitCommands(t *testing.T) {
+	base, e := os.MkdirTemp("", "gcc")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(base)
+	p := func(s string) string { return filepath.Join(base, s) }
+	if e = os.Mkdir(p("run"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	call := func(args ...string) (string, error) {
+		var out bytes.Buffer
+		e := labCommand(args, strings.NewReader(""), &out)
+		return out.String(), e
+	}
+	must := func(args ...string) string {
+		t.Helper()
+		out, e := call(args...)
+		if e != nil {
+			t.Fatal(args, e)
+		}
+		return out
+	}
+	must("init", "-home", p("service"), "-keys", p("keys"), "-source", "../../examples/lab/files", "-socket", p("run/context.sock"))
+	for _, d := range []string{"root", "issuer", "agent"} {
+		must("split", "-home", p("service"), "-duty", d, "-to", p(d))
+	}
+	h, e := lab.Open(p("service"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	run, stop := context.WithCancel(context.Background())
+	ready, done := make(chan struct{}), make(chan error, 1)
+	go func() { done <- h.Serve(run, time.Now, func() { close(ready) }) }()
+	select {
+	case <-ready:
+	case e = <-done:
+		t.Fatal(e)
+	}
+	defer func() { stop(); <-done }()
+	issue := func() {
+		t.Helper()
+		must("issue", "-home", p("issuer"), "-keys", p("keys"), "-policy", "../../examples/lab/policy.json")
+	}
+	issue()
+	must("ask", "-home", p("agent"), "-agent-key-file", p("keys/agent.key"))
+	request := must("newkey", "-home", p("issuer"), "-keys", p("keys"), "-role", "catalog")
+	if e = os.WriteFile(p("request.json"), []byte(request), 0600); e != nil {
+		t.Fatal(e)
+	}
+	must("approve", "-home", p("root"), "-keys", p("keys"), "-role", "catalog", "-request", p("request.json"))
+	issue()
+	var c struct {
+		Retired []string `json:"retired_keys"`
+	}
+	if e = json.Unmarshal([]byte(must("retire", "-home", p("root"), "-keys", p("keys"), "-role", "catalog")), &c); e != nil || len(c.Retired) != 1 {
+		t.Fatal(c, e)
+	}
+	must("forget", "-home", p("issuer"), "-keys", p("keys"), "-role", "catalog", "-key", c.Retired[0])
+	must("deliver", "-home", p("root"))
+	must("ask", "-home", p("agent"), "-agent-key-file", p("keys/agent.key"))
+	for _, bad := range [][]string{{"split", "-home", p("service"), "-duty", "agent", "-to", p("again")}, {"rotate", "-home", p("root"), "-keys", p("keys"), "-role", "agent"}, {"approve", "-home", p("root"), "-keys", p("keys"), "-role", "catalog"}, {"forget", "-home", p("issuer"), "-keys", p("keys"), "-role", "catalog"}, {"deliver", "-home", p("agent")}, {"serve", "-home", p("agent")}, {"status", "-home", p("agent")}} {
+		if _, e := call(bad...); e == nil {
+			t.Errorf("accepted %v", bad)
 		}
 	}
 }

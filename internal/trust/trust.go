@@ -170,6 +170,43 @@ func VerifyHead(key ed25519.PublicKey, e Envelope, out any) error {
 	return nil
 }
 
+// SignKeyRequest and VerifyKeyRequest let the holder of a new key ask for it to
+// be trusted. The signature proves possession. It is not an approval.
+func SignKeyRequest(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
+	return sign(key, "keyrequest", raw)
+}
+func VerifyKeyRequest(key ed25519.PublicKey, e Envelope, out any) error {
+	if len(key) != ed25519.PublicKeySize || !verify(key, "keyrequest", e, out) {
+		return ErrDenied
+	}
+	return nil
+}
+
+// CheckPublication verifies a catalog and its source lists against the current
+// keys and digest, before a service stores them. No request is involved, so it
+// authorizes nothing.
+func CheckPublication(c Config, catalog Envelope, lists []Envelope, now time.Time) error {
+	var p CatalogPayload
+	if now.IsZero() || len(c.CatalogKey) != ed25519.PublicKeySize || !verify(c.CatalogKey, "catalog", catalog, &p) || Digest(catalog.Payload) != c.CurrentCatalogDigest || p.Audience != c.Audience || !window(now.Unix(), p.IssuedAt, p.ExpiresAt, 3600) || len(lists) != len(p.Catalog.Sources) {
+		return ErrDenied
+	}
+	v := &Verifier{cfg: c}
+	seen := map[string]bool{}
+	for _, l := range lists {
+		m, e := v.Acquisition(l, now)
+		if e != nil || m.Workspace != p.Catalog.Workspace || m.Project != p.Catalog.Project || seen[m.Source] {
+			return ErrDenied
+		}
+		seen[m.Source] = true
+	}
+	for _, s := range p.Catalog.Sources {
+		if !seen[s.ID] {
+			return ErrDenied
+		}
+	}
+	return nil
+}
+
 // RequestSignedBy selects among an agent's keys during rotation. It is not
 // authorization; Compile and Plan still perform every check.
 func RequestSignedBy(key ed25519.PublicKey, e Envelope) bool {

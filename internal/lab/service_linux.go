@@ -10,10 +10,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/GoreeCloud/context/internal/anchor"
@@ -24,6 +26,7 @@ import (
 	"github.com/GoreeCloud/context/internal/replay"
 	"github.com/GoreeCloud/context/internal/resolver"
 	"github.com/GoreeCloud/context/internal/source"
+	"github.com/GoreeCloud/context/internal/statefile"
 	"github.com/GoreeCloud/context/internal/strictjson"
 	"github.com/GoreeCloud/context/internal/trust"
 )
@@ -33,6 +36,7 @@ const (
 	maxRequest  = 64 * 1024
 	maxResponse = 2 * 1024 * 1024
 	maxParallel = 4
+	maxWrites   = 2
 )
 
 // ErrRefused is all an agent learns when a request is not served.
@@ -45,11 +49,15 @@ type service struct {
 	files  *localsource.Backend
 	clock  func() time.Time
 	slots  chan struct{}
+	writes chan struct{}
 }
 
 // Handler serves requests using public keys and published documents only. It
 // never opens the key store.
 func (h *Home) handler(clock func() time.Time) (*service, error) {
+	if h.cfg.Duty != "" {
+		return nil, fmt.Errorf("this folder belongs to the %s; serve needs the service's folder", h.cfg.Duty)
+	}
 	a, _, e := h.anchorState()
 	if e != nil {
 		return nil, e
@@ -62,7 +70,7 @@ func (h *Home) handler(clock func() time.Time) (*service, error) {
 	if e != nil {
 		return nil, errors.New("the source folder cannot be opened")
 	}
-	return &service{home: h, anchor: a, ledger: l, files: f, clock: clock, slots: make(chan struct{}, maxParallel)}, nil
+	return &service{home: h, anchor: a, ledger: l, files: f, clock: clock, slots: make(chan struct{}, maxParallel), writes: make(chan struct{}, maxWrites)}, nil
 }
 
 func reply(w http.ResponseWriter, code int, v any) {
@@ -77,12 +85,24 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/v1/current" && r.Method == http.MethodGet:
 		// The digest names a catalog but reveals nothing in it.
-		_, d, e := s.home.published()
+		b, d, e := s.home.published()
 		if e != nil {
 			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "nothing published"})
 			return
 		}
-		reply(w, http.StatusOK, map[string]string{"catalog_digest": d.CatalogDigest})
+		reply(w, http.StatusOK, current{Digest: d.CatalogDigest, Head: b.Head})
+	case r.URL.Path == "/v1/keys" && r.Method == http.MethodGet:
+		// Public keys and the agent's name.
+		k, e := s.anchor.Signed()
+		if e != nil {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "no key list"})
+			return
+		}
+		reply(w, http.StatusOK, k)
+	case r.URL.Path == "/v1/keys" && r.Method == http.MethodPost:
+		s.write(w, r, maxKeyList, s.acceptKeys)
+	case r.URL.Path == "/v1/publish" && r.Method == http.MethodPost:
+		s.write(w, r, maxBundle, s.acceptBundle)
 	case r.URL.Path == "/v1/compile" && r.Method == http.MethodPost:
 		select {
 		case s.slots <- struct{}{}:
@@ -100,6 +120,49 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		reply(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	}
+}
+
+// write takes a signed document. Whoever sends it, only its signatures and its
+// order decide whether it is accepted.
+func (s *service) write(w http.ResponseWriter, r *http.Request, max int64, accept func([]byte) error) {
+	select {
+	case s.writes <- struct{}{}:
+		defer func() { <-s.writes }()
+	default:
+		reply(w, http.StatusTooManyRequests, map[string]string{"error": "busy"})
+		return
+	}
+	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
+	if e != nil || accept(raw) != nil {
+		reply(w, http.StatusForbidden, map[string]string{"error": "not accepted"})
+		return
+	}
+	reply(w, http.StatusOK, accepted{OK: true})
+}
+
+func (s *service) acceptKeys(raw []byte) error {
+	var next anchor.SignedKeySet
+	if strictjson.Decode(raw, &next) != nil {
+		return ErrRefused
+	}
+	// Delivering the list already in force is harmless.
+	if now, e := s.anchor.Signed(); e == nil && sameKeys(now, next) {
+		return nil
+	}
+	return s.anchor.Update(next, s.clock())
+}
+
+func (s *service) acceptBundle(raw []byte) error {
+	var b bundle
+	if strictjson.Decode(raw, &b) != nil {
+		return ErrRefused
+	}
+	unlock, e := statefile.Lock(s.home.dir, "issue.lock")
+	if e != nil {
+		return ErrRefused
+	}
+	defer unlock()
+	return s.home.save(b, s.clock())
 }
 
 func (s *service) compile(w http.ResponseWriter, r *http.Request) (compiler.Package, error) {
@@ -133,9 +196,15 @@ func (s *service) compile(w http.ResponseWriter, r *http.Request) (compiler.Pack
 
 // listen opens a Unix socket inside the private home. There is no TCP listener.
 func (h *Home) listen() (net.Listener, error) {
-	path := h.sub(socketName)
+	path, mode := h.socket(), os.FileMode(0600)
+	if h.cfg.Socket != "" {
+		mode = 0666 // The folder decides who can reach it.
+	}
 	if len(path) > 100 {
-		return nil, errors.New("the home path is too long for a socket; use a shorter one")
+		return nil, errors.New("the socket path is too long; use a shorter one")
+	}
+	if st, e := os.Lstat(filepath.Dir(path)); e != nil || !st.IsDir() || owner(st) != os.Geteuid() || st.Mode().Perm()&0022 != 0 {
+		return nil, errors.New("the socket's folder must exist, belong to the service's account and be writable by no one else")
 	}
 	if st, e := os.Lstat(path); e == nil {
 		if st.Mode()&os.ModeSocket == 0 {
@@ -153,7 +222,7 @@ func (h *Home) listen() (net.Listener, error) {
 	if e != nil {
 		return nil, errors.New("the local socket cannot be opened")
 	}
-	if os.Chmod(path, 0600) != nil {
+	if os.Chmod(path, mode) != nil {
 		_ = l.Close()
 		return nil, errors.New("the local socket cannot be made private")
 	}
@@ -191,18 +260,21 @@ func (h *Home) Serve(ctx context.Context, clock func() time.Time, ready func()) 
 func (h *Home) client() *http.Client {
 	return &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		var d net.Dialer
-		return d.DialContext(ctx, "unix", h.sub(socketName))
+		return d.DialContext(ctx, "unix", h.socket())
 	}}}
 }
 
 func (h *Home) call(ctx context.Context, method, path string, body []byte, out any) error {
+	if !h.genuineSocket() {
+		return errNoService
+	}
 	r, e := http.NewRequestWithContext(ctx, method, "http://context"+path, bytes.NewReader(body))
 	if e != nil {
 		return errors.New("the request cannot be built")
 	}
 	resp, e := h.client().Do(r)
 	if e != nil {
-		return errors.New("the service is not running for this home")
+		return errNoService
 	}
 	defer resp.Body.Close()
 	raw, e := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
@@ -219,12 +291,12 @@ func (h *Home) call(ctx context.Context, method, path string, body []byte, out a
 }
 
 // agentKey unlocks the current agent key with the agent's own unlock file.
-func (h *Home) agentKey(file string) (ed25519.PrivateKey, error) {
+func (h *Home) agentKey(ctx context.Context, file string) (ed25519.PrivateKey, error) {
 	s, e := h.store(agentDuty, file)
 	if e != nil {
 		return nil, e
 	}
-	_, set, e := h.anchorState()
+	set, e := h.keySet(ctx)
 	if e != nil {
 		return nil, e
 	}
@@ -234,14 +306,12 @@ func (h *Home) agentKey(file string) (ed25519.PrivateKey, error) {
 // sign builds one fresh request as the lab's agent.
 func (h *Home) sign(ctx context.Context, agentFile, destination, platform string, budget int, now time.Time) (trust.Envelope, error) {
 	var none trust.Envelope
-	key, e := h.agentKey(agentFile)
+	key, e := h.agentKey(ctx, agentFile)
 	if e != nil {
 		return none, e
 	}
-	var current struct {
-		Digest string `json:"catalog_digest"`
-	}
-	if e = h.call(ctx, http.MethodGet, "/v1/current", nil, &current); e != nil {
+	var cur current
+	if e = h.call(ctx, http.MethodGet, "/v1/current", nil, &cur); e != nil {
 		return none, e
 	}
 	nonce := make([]byte, 32)
@@ -249,7 +319,7 @@ func (h *Home) sign(ctx context.Context, agentFile, destination, platform string
 		return none, errors.New("no random source")
 	}
 	n := now.Unix()
-	raw, e := json.Marshal(trust.RequestPayload{Audience: audience, CatalogDigest: current.Digest, Nonce: hex.EncodeToString(nonce), IssuedAt: n, ExpiresAt: n + 60, Request: resolver.Request{Principal: h.cfg.Principal, Destination: destination, Workspace: h.cfg.Workspace, Project: h.cfg.Project, Platform: platform, Budget: budget}})
+	raw, e := json.Marshal(trust.RequestPayload{Audience: audience, CatalogDigest: cur.Digest, Nonce: hex.EncodeToString(nonce), IssuedAt: n, ExpiresAt: n + 60, Request: resolver.Request{Principal: h.cfg.Principal, Destination: destination, Workspace: h.cfg.Workspace, Project: h.cfg.Project, Platform: platform, Budget: budget}})
 	if e != nil {
 		return none, errors.New("the request cannot be encoded")
 	}

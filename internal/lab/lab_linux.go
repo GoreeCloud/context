@@ -60,6 +60,10 @@ type Config struct {
 	Platform  string `json:"platform"`
 	Principal string `json:"principal"`
 	Source    string `json:"source"`
+	// Socket is set when other accounts must reach the service.
+	Socket string `json:"socket,omitempty"`
+	// Duty is set in a folder made by Split.
+	Duty duty `json:"duty,omitempty"`
 }
 
 // Policy is written by the operator. It says what each file is and who may
@@ -130,6 +134,8 @@ func dutyOf(r keystore.Role) (duty, error) {
 	return "", errors.New("unknown role: use catalog, acquisition, authority, agent or root")
 }
 
+func (d duty) valid() bool { return d == rootDuty || d == issuerDuty || d == agentDuty }
+
 // file is where Init puts a duty's unlock file.
 func (d duty) file(keys string) string { return filepath.Join(keys, string(d)+".key") }
 
@@ -144,6 +150,9 @@ func (h *Home) store(d duty, file string) (*keystore.Store, error) {
 	k, e := hex.DecodeString(strings.TrimSpace(string(raw)))
 	if e != nil {
 		return nil, fmt.Errorf("the %s key file is not valid", d)
+	}
+	if _, e = os.Lstat(h.storeDir(d)); os.IsNotExist(e) {
+		return nil, fmt.Errorf("the %s keys are not in this folder; use the folder that holds them", d)
 	}
 	s, e := keystore.Open(h.storeDir(d), k)
 	if e != nil {
@@ -169,6 +178,12 @@ func Init(dir, keys string, c Config, now time.Time) (*Home, error) {
 			return nil, errors.New("invalid path")
 		}
 	}
+	if c.Socket != "" {
+		if c.Socket, e = filepath.Abs(c.Socket); e != nil {
+			return nil, errors.New("invalid path")
+		}
+	}
+	c.Duty = ""
 	if c.Source, e = filepath.EvalSymlinks(c.Source); e != nil {
 		return nil, errors.New("the source folder does not exist")
 	}
@@ -276,7 +291,7 @@ func Open(dir string) (*Home, error) {
 	if h.cfg.Version != homeVersion {
 		return nil, errors.New("this lab home was made by a different version of gc-context; create a new one with init")
 	}
-	if !filepath.IsAbs(h.cfg.Source) {
+	if !filepath.IsAbs(h.cfg.Source) || h.cfg.Socket != "" && !filepath.IsAbs(h.cfg.Socket) || h.cfg.Duty != "" && (!h.cfg.Duty.valid() || h.cfg.Socket == "") {
 		return nil, errors.New("this is not a complete, private Context lab home")
 	}
 	return h, nil
@@ -287,11 +302,15 @@ func (h *Home) addKey(s *keystore.Store, keys []anchor.Entry, r keystore.Role, n
 	if e != nil {
 		return nil, errors.New("key creation failed")
 	}
-	x := anchor.Entry{Role: r, Public: p, NotBefore: n, NotAfter: n + keyLife}
+	return append(keys, h.entry(r, p, n)), nil
+}
+
+func (h *Home) entry(r keystore.Role, public []byte, n int64) anchor.Entry {
+	x := anchor.Entry{Role: r, Public: public, NotBefore: n, NotAfter: n + keyLife}
 	if r == keystore.Agent {
 		x.Principal = h.cfg.Principal
 	}
-	return append(keys, x), nil
+	return x
 }
 
 // newest returns the last listed key for a role. Rotation appends.
@@ -375,7 +394,7 @@ func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time) 
 	if e != nil {
 		return none, e
 	}
-	a, set, e := h.anchorState()
+	set, e := h.keySet(ctx)
 	if e != nil {
 		return none, e
 	}
@@ -451,7 +470,7 @@ func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time) 
 	// Time-based, so a deleted bundle cannot restart the sequence below the
 	// value the trust state has already seen.
 	seq := now.UnixMilli()
-	if _, prev, e := h.published(); e == nil && prev.Sequence >= seq {
+	if _, prev, e := h.currentHead(ctx); e == nil && prev.Sequence >= seq {
 		seq = prev.Sequence + 1
 	}
 	head, e := anchor.SignHead(private[keystore.Catalog], anchor.Head{Audience: audience, Scope: h.scope(), KeySetVersion: set.Version, Sequence: seq, CatalogDigest: digest, AcquisitionKeyID: keystore.ID(private[keystore.Acquisition].Public().(ed25519.PublicKey)), IssuedAt: n, ExpiresAt: n + headLife})
@@ -465,19 +484,18 @@ func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time) 
 	if e != nil {
 		return none, errors.New("the source list cannot be signed")
 	}
-	// Refuse to publish what the service would reject.
-	if e = a.Check(head, h.scope(), now); e != nil {
-		return none, errors.New("the new catalog pointer is not acceptable to the trust state")
-	}
-	if raw, e = json.Marshal(bundle{Catalog: catalog, Head: head, Acquisitions: []trust.Envelope{acq}}); e != nil || len(raw) > maxBundle || statefile.Write(h.dir, bundleName, raw, false) != nil {
-		return none, errors.New("the result cannot be published")
+	if e = h.publish(ctx, bundle{Catalog: catalog, Head: head, Acquisitions: []trust.Envelope{acq}}, now); e != nil {
+		return none, e
 	}
 	return Issued{Files: len(p.Files), Grants: len(p.Grants), Sequence: seq, Catalog: digest[:16], ServeUntil: time.Unix(n+ManifestLife, 0).UTC().Format(time.RFC3339)}, nil
 }
 
 // Rotate adds a new key for a role while the old one keeps working. For the
 // root it replaces the key in one step, signed by both.
-func (h *Home) Rotate(keys string, r keystore.Role, now time.Time) (int64, error) {
+func (h *Home) Rotate(keys string, r keystore.Role, now time.Time) (Change, error) {
+	if h.cfg.Duty == rootDuty && r != keystore.Root && r.Valid() {
+		return Change{}, errors.New("that key belongs to another account: run newkey there, then approve here")
+	}
 	return h.change(keys, r, now, func(s *keystore.Store, k *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error) {
 		if r == keystore.Root {
 			p, e := s.Generate(keystore.Root)
@@ -500,7 +518,7 @@ func (h *Home) Rotate(keys string, r keystore.Role, now time.Time) (int64, error
 
 // Retire drops every key of a role except the newest and deletes the old
 // private keys. It refuses while the published catalog still needs one.
-func (h *Home) Retire(keys string, r keystore.Role, now time.Time) (int64, error) {
+func (h *Home) Retire(keys string, r keystore.Role, now time.Time) (Change, error) {
 	return h.change(keys, r, now, func(_ *keystore.Store, k *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error) {
 		if r == keystore.Root {
 			return nil, nil, errors.New("rotate already replaces the root key in one step")
@@ -509,9 +527,9 @@ func (h *Home) Retire(keys string, r keystore.Role, now time.Time) (int64, error
 		if e != nil {
 			return nil, nil, e
 		}
-		if b, d, e := h.published(); e == nil {
+		if head, d, e := h.currentHead(context.Background()); e == nil {
 			var x anchor.Head
-			if r == keystore.Catalog && trust.VerifyHead(keep, b.Head, &x) != nil || r == keystore.Acquisition && d.AcquisitionKeyID != keystore.ID(keep) {
+			if r == keystore.Catalog && trust.VerifyHead(keep, head, &x) != nil || r == keystore.Acquisition && d.AcquisitionKeyID != keystore.ID(keep) {
 				return nil, nil, errors.New("run issue first, so the published catalog uses the new key")
 			}
 		}
@@ -537,53 +555,74 @@ type retired struct {
 	id   string
 }
 
-// change edits the key list. It needs the root's unlock file and the one for the
-// duty whose key changes.
-func (h *Home) change(keys string, r keystore.Role, now time.Time, edit func(*keystore.Store, *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error)) (int64, error) {
+// Change describes a new key list. RetiredKeys names revoked public keys.
+type Change struct {
+	Version     int64    `json:"key_list_version"`
+	RetiredKeys []string `json:"retired_keys,omitempty"`
+}
+
+// change edits the key list. It needs the root's unlock file and, where the keys
+// of the duty that changes are in this folder, that duty's file too.
+func (h *Home) change(keys string, r keystore.Role, now time.Time, edit func(*keystore.Store, *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error)) (Change, error) {
+	var none Change
 	unlock, e := statefile.Lock(h.dir, "issue.lock")
 	if e != nil {
-		return 0, errors.New("the home folder is not usable")
+		return none, errors.New("the home folder is not usable")
 	}
 	defer unlock()
 	d, e := dutyOf(r)
 	if e != nil {
-		return 0, e
+		return none, e
 	}
 	top, e := h.store(rootDuty, rootDuty.file(keys))
 	if e != nil {
-		return 0, e
+		return none, e
 	}
 	s := top
-	if d != rootDuty {
+	if h.cfg.Duty == rootDuty && d != rootDuty {
+		s = nil // Those keys belong to another account.
+	} else if d != rootDuty {
 		if s, e = h.store(d, d.file(keys)); e != nil {
-			return 0, e
+			return none, e
 		}
 	}
 	a, set, e := h.anchorState()
 	if e != nil {
-		return 0, e
+		return none, e
 	}
 	root, e := top.Signer(keystore.Root, keystore.ID(set.Roots[0]))
 	if e != nil {
-		return 0, errors.New("the root key cannot be unlocked")
+		return none, errors.New("the root key cannot be unlocked")
+	}
+	// The service must have the current list first. A list signed by a root it
+	// has never heard of would be refused.
+	if e = h.deliverKeys(a); e != nil {
+		return none, e
 	}
 	extra, gone, e := edit(s, &set)
 	if e != nil {
-		return 0, e
+		return none, e
 	}
 	set.Version++
 	set.IssuedAt, set.ExpiresAt = now.Unix(), now.Unix()+keySetLife
 	signed, e := anchor.SignKeySet(set, append([]ed25519.PrivateKey{root}, extra...)...)
 	if e != nil || a.Update(signed, now) != nil {
-		return 0, errors.New("the new key list was refused")
+		return none, errors.New("the new key list was refused")
+	}
+	out := Change{Version: set.Version}
+	for _, x := range gone {
+		out.RetiredKeys = append(out.RetiredKeys, x.id)
+	}
+	if h.deliverKeys(a) != nil {
+		return out, errors.New("the new key list is saved here but did not reach the service; run deliver")
 	}
 	// Only after the new list is in force.
 	for _, x := range gone {
-		if s.Destroy(x.role, x.id) != nil {
-			return set.Version, fmt.Errorf("the old %s key is revoked, but its file could not be deleted", x.role)
+		if s != nil && s.Destroy(x.role, x.id) != nil {
+			return out, fmt.Errorf("the old %s key is revoked, but its file could not be deleted", x.role)
 		}
 	}
-	return set.Version, nil
+	return out, nil
 }
 
 // Status contains no key material, content or file names.
@@ -597,6 +636,9 @@ type Status struct {
 }
 
 func (h *Home) Status(now time.Time) (Status, error) {
+	if h.cfg.Duty != "" {
+		return Status{}, errors.New("status needs the service's folder")
+	}
 	a, k, e := h.anchorState()
 	if e != nil {
 		return Status{}, e

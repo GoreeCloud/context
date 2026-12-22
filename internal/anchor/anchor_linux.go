@@ -320,6 +320,38 @@ func (a *Anchor) Current() (KeySet, error) {
 	return k, e
 }
 
+// Signed returns the trusted key set as its roots signed it, for delivery.
+func (a *Anchor) Signed() (SignedKeySet, error) {
+	if a == nil {
+		return SignedKeySet{}, ErrUntrusted
+	}
+	unlock, e := statefile.Lock(a.dir, lockName)
+	if e != nil {
+		return SignedKeySet{}, ErrUntrusted
+	}
+	defer unlock()
+	s, _, e := a.load()
+	return s.KeySet, e
+}
+
+// CopyTo starts a second, independent copy of this state in an empty private
+// folder. The root uses it to keep its own record of what it signed.
+func (a *Anchor) CopyTo(dir string) error {
+	if a == nil {
+		return ErrUntrusted
+	}
+	unlock, e := statefile.Lock(a.dir, lockName)
+	if e != nil {
+		return ErrUntrusted
+	}
+	defer unlock()
+	s, _, e := a.load()
+	if e != nil {
+		return ErrUntrusted
+	}
+	return (&Anchor{dir: dir, audience: a.audience}).save(s, true)
+}
+
 // AuthorityKeys returns the keys that may classify instructions right now.
 func (a *Anchor) AuthorityKeys(now time.Time) ([]ed25519.PublicKey, error) {
 	k, e := a.Current()
@@ -391,6 +423,28 @@ func (a *Anchor) Check(head trust.Envelope, want Scope, now time.Time) error {
 	}
 	_, _, _, e := a.accept(head, want, now, false)
 	return e
+}
+
+// CheckPublication reports whether a head, its catalog and its source lists
+// belong together and would be accepted now. It records nothing.
+func (a *Anchor) CheckPublication(head trust.Envelope, want Scope, catalog trust.Envelope, lists []trust.Envelope, now time.Time) error {
+	if a == nil || now.IsZero() {
+		return ErrUntrusted
+	}
+	h, catalogKey, k, e := a.accept(head, want, now, false)
+	if e != nil {
+		return ErrUntrusted
+	}
+	c := trust.Config{Audience: a.audience, CatalogKey: catalogKey, CurrentCatalogDigest: h.CatalogDigest}
+	for _, x := range k.active(keystore.Acquisition, now.Unix()) {
+		if keystore.ID(x.Public) == h.AcquisitionKeyID {
+			c.AcquisitionKey = x.Public
+		}
+	}
+	if trust.CheckPublication(c, catalog, lists, now) != nil {
+		return ErrUntrusted
+	}
+	return nil
 }
 
 // Verifier builds a request verifier from current keys and the current head. A

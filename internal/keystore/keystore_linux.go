@@ -14,6 +14,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"os"
+	"strings"
 
 	"github.com/GoreeCloud/context/internal/statefile"
 	"github.com/GoreeCloud/context/internal/strictjson"
@@ -130,6 +132,25 @@ func (s *Store) Signer(role Role, id string) (ed25519.PrivateKey, error) {
 		return nil, ErrKey
 	}
 	return key, nil
+}
+
+// Holds reports whether this store can unlock at least one key of a role.
+func (s *Store) Holds(role Role) bool {
+	if s == nil {
+		return false
+	}
+	files, e := os.ReadDir(s.dir)
+	if e != nil {
+		return false
+	}
+	for _, f := range files {
+		if id, ok := strings.CutSuffix(f.Name(), ".key"); ok {
+			if _, e := s.Signer(role, id); e == nil {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Destroy removes a retired key file. Storage-level copies and backups are the
