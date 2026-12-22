@@ -87,6 +87,15 @@ func Hash(content string) string {
 // records. Revocation is represented by a new catalog; no caching is performed.
 // The trusted caller supplies the clock and a fresh catalog for each request.
 func Compile(c Catalog, q Request, snapshots []Snapshot, now time.Time) (compiler.Package, error) {
+	return compile(c, q, snapshots, now, false)
+}
+
+// CompileComplete requires all permitted snapshots, including optional records.
+func CompileComplete(c Catalog, q Request, snapshots []Snapshot, now time.Time) (compiler.Package, error) {
+	return compile(c, q, snapshots, now, true)
+}
+
+func compile(c Catalog, q Request, snapshots []Snapshot, now time.Time, complete bool) (compiler.Package, error) {
 	empty := compiler.Package{}
 	if !id(c.Workspace) || !id(c.Project) || len(c.Sources) > compiler.MaxRecords || len(c.Grants) > compiler.MaxRecords || len(c.Required) > compiler.MaxRecords || len(snapshots) > compiler.MaxRecords || now.IsZero() {
 		return empty, ErrCatalog
@@ -169,6 +178,9 @@ func Compile(c Catalog, q Request, snapshots []Snapshot, now time.Time) (compile
 		}
 		seen[s.Ref] = true
 		records = append(records, compiler.Record{Ref: s.Ref, Workspace: c.Workspace, Project: c.Project, Kind: p.Kind, Content: s.Content, ExternalAllowed: p.ExternalAllowed})
+	}
+	if complete && len(seen) != len(allowed) {
+		return empty, ErrDenied
 	}
 	policy := compiler.Policy{Workspace: c.Workspace, Project: c.Project, Required: c.Required, External: g.External, ContentBudget: q.Budget}
 	for s := range sources {

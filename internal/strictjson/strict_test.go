@@ -22,3 +22,18 @@ func TestStrict(t *testing.T) {
 		t.Fatal("valid input rejected")
 	}
 }
+
+func TestSurrogates(t *testing.T) {
+	for _, raw := range []string{`{"x":"\uD800"}`, `{"x":"\uDC00"}`, `{"x":"\uD800\u0041"}`, `{"\uD800":1}`} {
+		var v any
+		if Decode([]byte(raw), &v) == nil {
+			t.Fatalf("accepted %s", raw)
+		}
+	}
+	for _, raw := range []string{`{"x":"\uD83D\uDE00"}`, `{"x":"\\uD800"}`, `{"x":"\""}`} {
+		var v any
+		if Decode([]byte(raw), &v) != nil {
+			t.Fatalf("rejected %s", raw)
+		}
+	}
+}
