@@ -6,7 +6,10 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"sync"
@@ -14,6 +17,7 @@ import (
 	"time"
 
 	"github.com/GoreeCloud/context/internal/compiler"
+	"github.com/GoreeCloud/context/internal/opencloud"
 	"github.com/GoreeCloud/context/internal/replay"
 	"github.com/GoreeCloud/context/internal/resolver"
 	"github.com/GoreeCloud/context/internal/source"
@@ -417,5 +421,66 @@ func TestReplayWithoutLedgerIsRefusedBeforeReading(t *testing.T) {
 	denied(t, p, e)
 	if len(w.reads()) != before {
 		t.Fatal("replay caused a source read")
+	}
+}
+
+// The real WebDAV backend against a synthetic HTTPS server: only granted files
+// are requested, and a changed file yields nothing.
+func TestOpenCloudEndToEnd(t *testing.T) {
+	const space = "space-1$owner-1"
+	w := setup(t)
+	var mu sync.Mutex
+	var requests []string
+	changed := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		path, ok := strings.CutPrefix(r.URL.Path, "/dav/spaces/"+space+"/GoreeCloud/")
+		body, found := w.docs.body[path]
+		if !ok || !found || r.Method != http.MethodGet {
+			rw.WriteHeader(http.StatusNotFound)
+			return
+		}
+		m := w.docs.meta[path]
+		if changed {
+			m.ETag = `"changed"`
+		}
+		rw.Header().Set("ETag", m.ETag)
+		rw.Header().Set("OC-FileId", space+"!"+m.FileID)
+		_, _ = rw.Write([]byte(body))
+	}))
+	defer srv.Close()
+	for i := range w.manifests[0].Manifest.Bindings {
+		b := &w.manifests[0].Manifest.Bindings[i]
+		b.Expected.FileID = space + "!" + b.Expected.FileID
+	}
+	pool := x509.NewCertPool()
+	pool.AddCert(srv.Certificate())
+	docs, e := opencloud.New(opencloud.Config{Origin: srv.URL, SpaceID: space, Folder: "GoreeCloud", Username: "reader", Token: "synthetic", RootCAs: pool})
+	if e != nil {
+		t.Fatal(e)
+	}
+	s := w.sign(nil)
+	s.g.backends["docs"] = docs
+	mu.Lock()
+	changed = true
+	mu.Unlock()
+	p, e := s.run()
+	denied(t, p, e)
+	mu.Lock()
+	changed = false
+	mu.Unlock()
+	if p, e = s.run(); e != nil || len(p.Entries) != 2 || p.Entries[0].Content != "required" {
+		t.Fatalf("%+v %v", p, e)
+	}
+	want := "GET /dav/spaces/" + space + "/GoreeCloud/Projects/Example/rule.md"
+	for _, r := range requests {
+		if r != want {
+			t.Fatalf("unexpected request %q", r)
+		}
+	}
+	if len(requests) != 2 {
+		t.Fatalf("%v", requests)
 	}
 }

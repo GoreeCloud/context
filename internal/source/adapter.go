@@ -75,7 +75,10 @@ func id(s string) bool {
 	}
 	return true
 }
-func validPath(path string) bool {
+
+// ValidPath accepts only plain relative paths: no traversal, encoding, query or
+// control characters.
+func ValidPath(path string) bool {
 	if len(path) == 0 || len(path) > 1024 {
 		return false
 	}
@@ -91,7 +94,10 @@ func validPath(path string) bool {
 	}
 	return true
 }
-func validMeta(m Metadata) bool {
+
+// ValidMetadata requires a strong ETag, a file identity, a SHA-256 digest and a
+// size within the record limit.
+func ValidMetadata(m Metadata) bool {
 	if len(m.FileID) == 0 || len(m.FileID) > 512 || len(m.ETag) < 3 || len(m.ETag) > 256 || m.ETag[0] != '"' || m.ETag[len(m.ETag)-1] != '"' || m.Size < 1 || m.Size > compiler.MaxContentBytes {
 		return false
 	}
@@ -110,7 +116,7 @@ func validMeta(m Metadata) bool {
 }
 func DecodeMetadata(raw []byte) (Metadata, error) {
 	var m Metadata
-	if len(raw) > 4096 || strictjson.Decode(raw, &m) != nil || !validMeta(m) {
+	if len(raw) > 4096 || strictjson.Decode(raw, &m) != nil || !ValidMetadata(m) {
 		return Metadata{}, ErrUnavailable
 	}
 	return m, nil
@@ -123,7 +129,7 @@ func New(m Manifest, b Backend, clock func() time.Time) (*Adapter, error) {
 	seenPath := map[string]bool{}
 	seenID := map[string]bool{}
 	for _, p := range m.Bindings {
-		if p.Ref.Source != m.Source || !id(p.Ref.ID) || !id(p.Ref.Revision) || !validPath(p.RelativePath) || !validMeta(p.Expected) || seenPath[p.RelativePath] || seenID[p.Ref.ID] {
+		if p.Ref.Source != m.Source || !id(p.Ref.ID) || !id(p.Ref.Revision) || !ValidPath(p.RelativePath) || !ValidMetadata(p.Expected) || seenPath[p.RelativePath] || seenID[p.Ref.ID] {
 			return nil, ErrUnavailable
 		}
 		seenPath[p.RelativePath] = true
