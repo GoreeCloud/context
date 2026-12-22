@@ -148,6 +148,34 @@ func VerifyAuthority(key ed25519.PublicKey, e Envelope, out any) error {
 	}
 	return nil
 }
+
+// SignKeySet, SignHead and their verifiers cover the documents that say which
+// keys and which catalog are current. See package anchor.
+func SignKeySet(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
+	return sign(key, "keyset", raw)
+}
+func VerifyKeySet(key ed25519.PublicKey, e Envelope, out any) error {
+	if len(key) != ed25519.PublicKeySize || !verify(key, "keyset", e, out) {
+		return ErrDenied
+	}
+	return nil
+}
+func SignHead(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
+	return sign(key, "head", raw)
+}
+func VerifyHead(key ed25519.PublicKey, e Envelope, out any) error {
+	if len(key) != ed25519.PublicKeySize || !verify(key, "head", e, out) {
+		return ErrDenied
+	}
+	return nil
+}
+
+// RequestSignedBy selects among an agent's keys during rotation. It is not
+// authorization; Compile and Plan still perform every check.
+func RequestSignedBy(key ed25519.PublicKey, e Envelope) bool {
+	var r RequestPayload
+	return len(key) == ed25519.PublicKeySize && verify(key, "request", e, &r)
+}
 func window(now, issued, expiry, ttl int64) bool {
 	return issued > 0 && issued <= now && expiry > now && expiry > issued && expiry-issued <= ttl
 }

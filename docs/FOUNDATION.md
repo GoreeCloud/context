@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.6 | Edition: 0.1.0 development | Last edited: 2026-12-22T09:15:35+00:00
+Document revision: rev.7 | Edition: 0.1.0 development | Last edited: 2026-12-22T09:45:05+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -63,7 +63,7 @@ The folder limit is enforced by this client. It does not narrow what the credent
 
 The issuer refuses a catalog that would outlive its classification, or that would still be valid when an applicable clause takes effect. It also refuses if any grant could not receive every mandatory instruction, so the error appears at issuance instead of at request time.
 
-Not covered: key storage and rotation, distribution of the current catalog digest, and clause extraction from documents.
+Not covered: clause extraction from documents. Key storage, rotation and the current catalog are covered in a later checkpoint.
 
 ### Shared folders and live test
 
@@ -72,3 +72,31 @@ The OpenCloud backend can open a folder by path or by its stable folder ID. The 
 `TestLive` is skipped unless `GC_CONTEXT_LIVE_CONFIG` names a private settings file. It checks that the shared folder is readable and that the server refuses the same credential for writes and for files outside the share. It logs HTTP status codes only. `TestLivePipeline` uses the same settings to run signed authorization, a live read and compilation. Use synthetic files and a dedicated account.
 
 Live result, 2026-12-22, OpenCloud 9.1.1: both shared files were readable by path and by folder ID. The server returned 401 without a credential, 403 for overwriting, creating a file and creating a folder, and 404 for an unshared sibling and two files elsewhere in the space. The signed pipeline compiled a package, and refused a replay and a stale revision. Revoking the share during use, token expiry and large folders were not tested.
+
+## Keys and current-catalog checkpoint (Linux)
+
+`anchor` decides which keys and which catalog are current. It follows the approach of The Update Framework (TUF) but is not a TUF implementation.
+
+- **Key set:** a root key signs a versioned list of every trusted key, its single role and its validity window. A key missing from the newest list is revoked. A list lasts at most 90 days.
+- **Rotation:** add the new key, let both work for a while, then drop the old one. Replacing a root needs signatures from both the old and the new root.
+- **Head:** a short document, signed by the catalog key, that names the current catalog and acquisition key for one scope. It lasts at most 15 minutes.
+- **No going back:** the newest key set version and head are saved to disk. Older ones are refused, including after a restart. So are two different heads with the same sequence number.
+- **Recovery:** heads are ordered by key set version first. If a stolen catalog key signs a huge sequence number, a new key set without that key recovers.
+
+`keystore` keeps signing keys encrypted with AES-256-GCM. The wrapping key must come from outside its directory. Each key works only for the role it was created for.
+
+`statefile` holds the shared file rules: private directory and files owned by this user, no symlinks, locking, atomic replacement and size limits.
+
+**Operating it**
+
+- Create the root key on an offline machine and keep it there. Pin its public key when running `Init`.
+- After changing the catalog, publish a head with a higher sequence number. Do the same after removing a catalog or acquisition key.
+- Renew the key set before it expires. An expired one stops all requests, but a current root can still replace it.
+
+**Limits**
+
+- If someone blocks delivery of a new key set, a revoked key keeps working until the old set expires.
+- If the only root key is lost, the state must be set up again.
+- Restoring an old copy of the state directory is not detected.
+- Deleting a key file does not erase disk or backup copies.
+- Supplying the wrapping key, delivering these documents and scheduling rotation are not built.

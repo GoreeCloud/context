@@ -8,7 +8,7 @@ P2: Context Passport, historical revision inspection, relationship graph, verifi
 
 All features remain planned; acceptance requires source ACL enforcement, provenance, explicit partial failures, correct task outcomes, user control and tested portability.
 
-Document revision: rev.5 | Edition: 0.1.0 planning | Last edited: 2026-12-22T08:33:46+00:00
+Document revision: rev.6 | Edition: 0.1.0 planning | Last edited: 2026-12-22T09:45:05+00:00
 
 Initial offline compiler fixture exists on development branch; production resolver, trusted adapters, relevance ranking, token budget, conflict resolution and authentication remain planned.
 
@@ -17,3 +17,5 @@ Offline policy/catalog resolver prototype exists. Authenticated Identity princip
 Signature verification, a replay ledger, encrypted snapshots and a source-read contract now exist as offline prototypes. Identity-issued principals, key and digest distribution, revocation delivery, live ACL checks, a production database and qualified backends remain planned.
 
 Backends for other sources, live qualification of the OpenCloud backend, key storage and rotation, and catalog digest distribution remain planned.
+
+Key storage, rotation and current-catalog selection exist as prototypes. Wrapping-key supply, document delivery, scheduled renewal and expiry alerts remain planned.
