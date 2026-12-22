@@ -126,7 +126,7 @@ Limits: every key, including the root key, is in one store, so this layout is no
 - **Answers:** a refusal has the same wording whatever the reason. A service that is not running, bad arguments and too many calls have their own messages.
 - **Limits:** 256 KiB per message, 4 calls at once, 60 calls a minute per process.
 
-`mcp` is written for this project with the Go standard library. It implements `server/discover`, `tools/list`, `tools/call` and cancellation. It has no HTTP transport, subscriptions, progress or logging. It has been tested with a client written for these tests, not with another project's MCP client.
+`mcp` is written for this project with the Go standard library. It implements `server/discover`, `tools/list`, `tools/call` and cancellation. It has no HTTP transport, subscriptions, progress or logging. A manual test with the official MCP Go SDK client v1.9.1 also passed: it connected, listed the tool, got approved files and was refused where expected. One of the SDK's dependencies, a JSON library, could not be downloaded, so a small stand-in replaced it. No real AI program has been tested.
 
 The tool labels approved rules as instructions and everything else as information. That is advice to the model. It does not stop a model from following text inside a file.
 

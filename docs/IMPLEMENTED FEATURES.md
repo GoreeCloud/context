@@ -16,4 +16,4 @@ Offline library components with synthetic tests (Linux): encrypted key store, ke
 
 Linux lab with synthetic data: key setup, approval by policy, a local socket service, a signing client, key rotation and a self-checking demo. It is not a production service.
 
-MCP `2026-07-28` over standard input and output, for the Linux lab only: one read-only tool, `get_context`, that goes through the same checks as `lab ask`. Tested with made-up files and a client written for these tests. No other MCP client or AI program has been tested.
+MCP `2026-07-28` over standard input and output, for the Linux lab only: one read-only tool, `get_context`, that goes through the same checks as `lab ask`. Tested with made-up files, a client written for these tests, and the official MCP Go SDK client (see [foundation](FOUNDATION.md)). No real AI program has been tested.

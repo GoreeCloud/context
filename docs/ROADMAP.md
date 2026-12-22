@@ -27,4 +27,4 @@ Key lifecycle and current-catalog prototypes added.
 
 Lab service and commands added. Next: an MCP interface over the same checks, then separate accounts for issuing, refreshing and serving.
 
-MCP interface added to the lab. Next: test it with an independent MCP client, then separate accounts for issuing, refreshing, serving and asking.
+MCP interface added to the lab. Next: separate accounts for issuing, refreshing, serving and asking.
