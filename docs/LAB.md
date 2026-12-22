@@ -64,4 +64,25 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-secret`.
 
-Document revision: rev.1 | Edition: 0.1.0 development | Last edited: 2026-12-22T10:06:38+00:00
+Document revision: rev.2 | Edition: 0.1.0 development | Last edited: 2026-12-22T12:12:39+00:00
+
+## Connecting an AI program
+
+The program must support MCP version `2026-07-28` and be able to start a local command. Keep `serve` running, then give the program this command, with full paths:
+
+```bash
+/path/to/gc-context lab mcp -home /home/you/ctxlab -wrapping-key-file /home/you/ctxlab-secret/key -destination cloud
+```
+
+Choose `-destination` by where the model runs:
+
+- `cloud`: the model runs on another company's servers. Only files marked `external_allowed` are sent.
+- `local`: the model runs on your own machine. This is the default.
+
+Context cannot tell where a model really runs. If you choose `local` for a cloud model, files meant to stay at home will leave it.
+
+To check it without an AI program, send one request yourself:
+
+```bash
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | ./gc-context lab mcp -home ~/ctxlab -wrapping-key-file ~/ctxlab-secret/key
+```
