@@ -5,6 +5,7 @@ package lab
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -217,18 +218,23 @@ func (h *Home) call(ctx context.Context, method, path string, body []byte, out a
 	return nil
 }
 
-// sign builds one fresh request as the lab's agent.
-func (h *Home) sign(ctx context.Context, wrapping, destination, platform string, budget int, now time.Time) (trust.Envelope, error) {
-	var none trust.Envelope
-	s, e := h.store(wrapping)
+// agentKey unlocks the current agent key with the agent's own unlock file.
+func (h *Home) agentKey(file string) (ed25519.PrivateKey, error) {
+	s, e := h.store(agentDuty, file)
 	if e != nil {
-		return none, e
+		return nil, e
 	}
 	_, set, e := h.anchorState()
 	if e != nil {
-		return none, e
+		return nil, e
 	}
-	key, e := h.signer(s, set, keystore.Agent)
+	return h.signer(s, set, keystore.Agent)
+}
+
+// sign builds one fresh request as the lab's agent.
+func (h *Home) sign(ctx context.Context, agentFile, destination, platform string, budget int, now time.Time) (trust.Envelope, error) {
+	var none trust.Envelope
+	key, e := h.agentKey(agentFile)
 	if e != nil {
 		return none, e
 	}
@@ -267,8 +273,8 @@ func (h *Home) send(ctx context.Context, env trust.Envelope) (compiler.Package, 
 }
 
 // Ask signs a request as the lab's agent and returns the service's answer.
-func (h *Home) Ask(ctx context.Context, wrapping, destination string, budget int, now time.Time) (compiler.Package, error) {
-	env, e := h.sign(ctx, wrapping, destination, h.cfg.Platform, budget, now)
+func (h *Home) Ask(ctx context.Context, agentFile, destination string, budget int, now time.Time) (compiler.Package, error) {
+	env, e := h.sign(ctx, agentFile, destination, h.cfg.Platform, budget, now)
 	if e != nil {
 		return compiler.Package{}, e
 	}

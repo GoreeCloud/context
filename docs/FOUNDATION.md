@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.9 | Edition: 0.1.0 development | Last edited: 2026-12-22T12:12:39+00:00
+Document revision: rev.10 | Edition: 0.1.0 development | Last edited: 2026-12-22T12:51:17+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -113,7 +113,7 @@ Live result, 2026-12-22, OpenCloud 9.1.1: both shared files were readable by pat
 
 `localsource` reads one local folder. Paths and symlinks cannot leave it, and the revision comes from the content.
 
-Limits: every key, including the root key, is in one store, so this layout is not for real data. Any process running as the same user can read it. One agent and one source per home. No OpenCloud source, REST API for other machines, or automatic start.
+Limits: every key, including the root key, is on one machine under one account, so this layout is not for real data. Any process running as the same user can read the key files. One agent and one source per home. No OpenCloud source, REST API for other machines, or automatic start.
 
 ## MCP checkpoint (Linux lab)
 
@@ -130,4 +130,24 @@ Limits: every key, including the root key, is in one store, so this layout is no
 
 The tool labels approved rules as instructions and everything else as information. That is advice to the model. It does not stop a model from following text inside a file.
 
-Limits: the process needs the lab's wrapping key file, which opens every lab key. A separate agent account must replace that before real data is used.
+The process needs only the agent's unlock file. See the key separation checkpoint below.
+
+## Key separation checkpoint (Linux lab)
+
+Each job now has its own encrypted key store and its own unlock file.
+
+| Job | Keys | Unlock file |
+| --- | --- | --- |
+| Root: approves which keys are trusted | root | `root.key` |
+| Issuer: approves files and publishes the catalog | authority, catalog, acquisition | `issuer.key` |
+| Agent: signs requests, directly or through MCP | agent | `agent.key` |
+| Service: answers requests | none | none |
+
+- Tests try every unlock file against every store. Each opens only its own keys.
+- `ask` and `mcp` still work when the root and issuer stores and files are deleted.
+- `issue` works without `root.key`, so that file can be kept offline.
+- `mcp` refuses to start with the wrong file.
+
+This changes the lab home to version 2 and replaces `-wrapping-key-file` with `-keys` and `-agent-key-file`. Older lab homes are refused; there is no migration, because they hold only made-up data.
+
+Limits: everything still runs under one operating system account, so a program under that account can read all three files. The refresher shares the issuer's store, because renewing a source list happens only inside `issue`. Separate accounts need another way to pass the catalog and key list to the service, which is not built.

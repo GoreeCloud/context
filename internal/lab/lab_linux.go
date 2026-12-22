@@ -1,9 +1,10 @@
 //go:build linux
 
-// Package lab joins the Context parts on one machine for trying them out. It
-// keeps every key, including the root key, in one encrypted store. A real
-// deployment must keep the root key offline and separate the issuer, the
-// source refresher, the service and the agents.
+// Package lab joins the Context parts on one machine for trying them out. The
+// root, the issuer and the agent each have their own encrypted key store and
+// their own unlock file, and the service has none. All of it still belongs to
+// one operating system account. A real deployment must also use separate
+// accounts and keep the root key offline.
 package lab
 
 import (
@@ -39,6 +40,8 @@ const (
 	configName = "config.json"
 	bundleName = "published.json"
 	maxBundle  = 4 * 1024 * 1024
+	// homeVersion 2 gave each duty its own key store.
+	homeVersion = 2
 
 	keySetLife  = 30 * 24 * 3600
 	keyLife     = 365 * 24 * 3600
@@ -106,19 +109,45 @@ func readPrivate(path string, max int) ([]byte, error) {
 	return statefile.Read(filepath.Dir(path), filepath.Base(path), max)
 }
 
-// store unlocks the key store with a wrapping key kept outside the home.
-func (h *Home) store(wrapping string) (*keystore.Store, error) {
-	raw, e := readPrivate(wrapping, 128)
+// duty is one job with its own key store and unlock file.
+type duty string
+
+const (
+	rootDuty   duty = "root"   // Approves which keys are trusted.
+	issuerDuty duty = "issuer" // Approves files and publishes the catalog.
+	agentDuty  duty = "agent"  // Signs requests.
+)
+
+func dutyOf(r keystore.Role) (duty, error) {
+	switch r {
+	case keystore.Root:
+		return rootDuty, nil
+	case keystore.Authority, keystore.Catalog, keystore.Acquisition:
+		return issuerDuty, nil
+	case keystore.Agent:
+		return agentDuty, nil
+	}
+	return "", errors.New("unknown role: use catalog, acquisition, authority, agent or root")
+}
+
+// file is where Init puts a duty's unlock file.
+func (d duty) file(keys string) string { return filepath.Join(keys, string(d)+".key") }
+
+func (h *Home) storeDir(d duty) string { return filepath.Join(h.sub("keys"), string(d)) }
+
+// store unlocks one duty's keys. No other duty's keys can be read with it.
+func (h *Home) store(d duty, file string) (*keystore.Store, error) {
+	raw, e := readPrivate(file, 128)
 	if e != nil {
-		return nil, errors.New("the wrapping key file must be a private file in a private folder")
+		return nil, fmt.Errorf("the %s key file is missing, or it is not a private file in a private folder", d)
 	}
 	k, e := hex.DecodeString(strings.TrimSpace(string(raw)))
 	if e != nil {
-		return nil, errors.New("the wrapping key file is not valid")
+		return nil, fmt.Errorf("the %s key file is not valid", d)
 	}
-	s, e := keystore.Open(h.sub("keys"), k)
+	s, e := keystore.Open(h.storeDir(d), k)
 	if e != nil {
-		return nil, errors.New("the key store cannot be opened")
+		return nil, fmt.Errorf("the %s key store cannot be opened", d)
 	}
 	return s, nil
 }
@@ -128,12 +157,13 @@ func inside(dir, path string) bool {
 	return e != nil || r == "." || !strings.HasPrefix(r, ".."+string(filepath.Separator)) && r != ".."
 }
 
-// Init creates a new home and wrapping key. It refuses to reuse either path.
-func Init(dir, wrapping string, c Config, now time.Time) (*Home, error) {
+// Init creates a new home and a new folder with one unlock file for each duty.
+// It refuses to reuse either path.
+func Init(dir, keys string, c Config, now time.Time) (*Home, error) {
 	var e error
-	for _, p := range []*string{&dir, &wrapping, &c.Source} {
+	for _, p := range []*string{&dir, &keys, &c.Source} {
 		if *p == "" {
-			return nil, errors.New("home, wrapping key and source paths are required")
+			return nil, errors.New("home, keys and source paths are required")
 		}
 		if *p, e = filepath.Abs(*p); e != nil {
 			return nil, errors.New("invalid path")
@@ -143,56 +173,74 @@ func Init(dir, wrapping string, c Config, now time.Time) (*Home, error) {
 		return nil, errors.New("the source folder does not exist")
 	}
 	// Compare real locations, so an alias cannot hide one inside another.
-	for _, p := range []*string{&dir, &wrapping} {
+	for _, p := range []*string{&dir, &keys} {
 		parent, e := filepath.EvalSymlinks(filepath.Dir(*p))
 		if e != nil {
-			return nil, errors.New("the home and the wrapping key each need an existing parent folder")
+			return nil, errors.New("the home and the keys folder each need an existing parent folder")
 		}
 		*p = filepath.Join(parent, filepath.Base(*p))
 	}
-	c.Version = 1
-	if inside(dir, wrapping) || inside(dir, c.Source) || inside(c.Source, dir) || inside(c.Source, wrapping) {
-		return nil, errors.New("keep the home, the wrapping key and the source folder separate")
+	c.Version = homeVersion
+	for _, p := range [][2]string{{dir, keys}, {dir, c.Source}, {keys, c.Source}} {
+		if inside(p[0], p[1]) || inside(p[1], p[0]) {
+			return nil, errors.New("keep the home, the keys folder and the source folder separate")
+		}
 	}
 	if st, e := os.Stat(c.Source); e != nil || !st.IsDir() {
 		return nil, errors.New("the source folder does not exist")
 	}
-	if !statefile.Dir(filepath.Dir(wrapping)) {
-		return nil, errors.New("the wrapping key's folder must be private to you (mode 0700)")
-	}
 	if e = os.Mkdir(dir, 0700); e != nil {
 		return nil, errors.New("the home folder must not exist yet")
 	}
+	// Both folders are new. Remove what was made if a later step fails, so the
+	// same command can be tried again.
+	made, complete := []string{dir}, false
+	defer func() {
+		if !complete {
+			for _, p := range made {
+				_ = os.RemoveAll(p)
+			}
+		}
+	}()
 	h := &Home{dir: dir, cfg: c}
-	secret := make([]byte, 32)
-	if _, e = rand.Read(secret); e != nil {
-		return nil, errors.New("no random source")
+	if e = os.Mkdir(keys, 0700); e != nil {
+		return nil, errors.New("the keys folder must not exist yet")
 	}
-	if statefile.Write(filepath.Dir(wrapping), filepath.Base(wrapping), []byte(hex.EncodeToString(secret)+"\n"), true) != nil {
-		_ = os.Remove(dir)
-		return nil, errors.New("the wrapping key file already exists or cannot be written")
-	}
-	for _, d := range []string{"keys", "anchor", "replay"} {
-		if e = os.Mkdir(h.sub(d), 0700); e != nil {
+	made = append(made, keys)
+	for _, d := range []string{h.sub("keys"), h.sub("anchor"), h.sub("replay"), h.storeDir(rootDuty), h.storeDir(issuerDuty), h.storeDir(agentDuty)} {
+		if e = os.Mkdir(d, 0700); e != nil {
 			return nil, errors.New("the home folder cannot be prepared")
 		}
 	}
-	s, e := h.store(wrapping)
-	if e != nil {
-		return nil, e
+	stores := map[duty]*keystore.Store{}
+	for _, d := range []duty{rootDuty, issuerDuty, agentDuty} {
+		secret := make([]byte, 32)
+		if _, e = rand.Read(secret); e != nil {
+			return nil, errors.New("no random source")
+		}
+		if statefile.Write(keys, string(d)+".key", []byte(hex.EncodeToString(secret)+"\n"), true) != nil {
+			return nil, errors.New("the key files cannot be written")
+		}
+		if stores[d], e = h.store(d, d.file(keys)); e != nil {
+			return nil, e
+		}
 	}
 	n := now.Unix()
-	root, e := s.Generate(keystore.Root)
+	root, e := stores[rootDuty].Generate(keystore.Root)
 	if e != nil {
 		return nil, errors.New("key creation failed")
 	}
 	set := anchor.KeySet{Audience: audience, Version: 1, IssuedAt: n, ExpiresAt: n + keySetLife, Roots: [][]byte{root}}
 	for _, r := range []keystore.Role{keystore.Catalog, keystore.Acquisition, keystore.Authority, keystore.Agent} {
-		if set.Keys, e = h.addKey(s, set.Keys, r, n); e != nil {
+		d, e := dutyOf(r)
+		if e != nil {
+			return nil, e
+		}
+		if set.Keys, e = h.addKey(stores[d], set.Keys, r, n); e != nil {
 			return nil, e
 		}
 	}
-	key, e := s.Signer(keystore.Root, keystore.ID(root))
+	key, e := stores[rootDuty].Signer(keystore.Root, keystore.ID(root))
 	if e != nil {
 		return nil, errors.New("root key unavailable")
 	}
@@ -211,6 +259,7 @@ func Init(dir, wrapping string, c Config, now time.Time) (*Home, error) {
 	if e != nil || statefile.Write(dir, configName, raw, true) != nil {
 		return nil, errors.New("configuration cannot be written")
 	}
+	complete = true
 	return h, nil
 }
 
@@ -221,7 +270,13 @@ func Open(dir string) (*Home, error) {
 	}
 	raw, e := statefile.Read(dir, configName, 16*1024)
 	h := &Home{dir: dir}
-	if e != nil || strictjson.Decode(raw, &h.cfg) != nil || h.cfg.Version != 1 || !filepath.IsAbs(h.cfg.Source) {
+	if e != nil || strictjson.Decode(raw, &h.cfg) != nil {
+		return nil, errors.New("this is not a complete, private Context lab home")
+	}
+	if h.cfg.Version != homeVersion {
+		return nil, errors.New("this lab home was made by a different version of gc-context; create a new one with init")
+	}
+	if !filepath.IsAbs(h.cfg.Source) {
 		return nil, errors.New("this is not a complete, private Context lab home")
 	}
 	return h, nil
@@ -307,15 +362,16 @@ type Issued struct {
 }
 
 // Issue reads the source files, classifies them by policy, and publishes a
-// signed catalog, head and source manifest together.
-func (h *Home) Issue(ctx context.Context, wrapping string, p Policy, now time.Time) (Issued, error) {
+// signed catalog, head and source manifest together. It needs only the issuer's
+// unlock file from the keys folder.
+func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time) (Issued, error) {
 	var none Issued
 	unlock, e := statefile.Lock(h.dir, "issue.lock")
 	if e != nil {
 		return none, errors.New("the home folder is not usable")
 	}
 	defer unlock()
-	s, e := h.store(wrapping)
+	s, e := h.store(issuerDuty, issuerDuty.file(keys))
 	if e != nil {
 		return none, e
 	}
@@ -369,9 +425,9 @@ func (h *Home) Issue(ctx context.Context, wrapping string, p Policy, now time.Ti
 		}
 		cat.Grants = append(cat.Grants, x)
 	}
-	keys := map[keystore.Role]ed25519.PrivateKey{}
+	private := map[keystore.Role]ed25519.PrivateKey{}
 	for _, r := range []keystore.Role{keystore.Authority, keystore.Catalog, keystore.Acquisition} {
-		if keys[r], e = h.signer(s, set, r); e != nil {
+		if private[r], e = h.signer(s, set, r); e != nil {
 			return none, e
 		}
 	}
@@ -379,7 +435,7 @@ func (h *Home) Issue(ctx context.Context, wrapping string, p Policy, now time.Ti
 	if e != nil {
 		return none, errors.New("the policy cannot be encoded")
 	}
-	class, e := trust.SignAuthority(keys[keystore.Authority], raw)
+	class, e := trust.SignAuthority(private[keystore.Authority], raw)
 	if e != nil {
 		return none, errors.New("the policy cannot be signed")
 	}
@@ -387,7 +443,7 @@ func (h *Home) Issue(ctx context.Context, wrapping string, p Policy, now time.Ti
 	if e != nil {
 		return none, e
 	}
-	catalog, e := issuer.Issue(issuer.Config{Audience: audience, AuthorityKey: authPub, CatalogKey: keys[keystore.Catalog]}, class, authority.Scope(h.scope()), trust.CatalogPayload{Audience: audience, IssuedAt: n, ExpiresAt: n + catalogLife, Catalog: cat}, now)
+	catalog, e := issuer.Issue(issuer.Config{Audience: audience, AuthorityKey: authPub, CatalogKey: private[keystore.Catalog]}, class, authority.Scope(h.scope()), trust.CatalogPayload{Audience: audience, IssuedAt: n, ExpiresAt: n + catalogLife, Catalog: cat}, now)
 	if e != nil {
 		return none, errors.New("the policy was refused: check for conflicting instructions, a missing required topic, or a grant that leaves out a mandatory instruction")
 	}
@@ -398,14 +454,14 @@ func (h *Home) Issue(ctx context.Context, wrapping string, p Policy, now time.Ti
 	if _, prev, e := h.published(); e == nil && prev.Sequence >= seq {
 		seq = prev.Sequence + 1
 	}
-	head, e := anchor.SignHead(keys[keystore.Catalog], anchor.Head{Audience: audience, Scope: h.scope(), KeySetVersion: set.Version, Sequence: seq, CatalogDigest: digest, AcquisitionKeyID: keystore.ID(keys[keystore.Acquisition].Public().(ed25519.PublicKey)), IssuedAt: n, ExpiresAt: n + headLife})
+	head, e := anchor.SignHead(private[keystore.Catalog], anchor.Head{Audience: audience, Scope: h.scope(), KeySetVersion: set.Version, Sequence: seq, CatalogDigest: digest, AcquisitionKeyID: keystore.ID(private[keystore.Acquisition].Public().(ed25519.PublicKey)), IssuedAt: n, ExpiresAt: n + headLife})
 	if e != nil {
 		return none, errors.New("the catalog pointer cannot be signed")
 	}
 	if raw, e = json.Marshal(trust.AcquisitionPayload{Audience: audience, CatalogDigest: digest, Manifest: source.Manifest{Source: sourceID, Workspace: h.cfg.Workspace, Project: h.cfg.Project, IssuedAt: n, ExpiresAt: n + ManifestLife, Bindings: binds}}); e != nil {
 		return none, errors.New("the source list cannot be encoded")
 	}
-	acq, e := trust.SignAcquisition(keys[keystore.Acquisition], raw)
+	acq, e := trust.SignAcquisition(private[keystore.Acquisition], raw)
 	if e != nil {
 		return none, errors.New("the source list cannot be signed")
 	}
@@ -421,8 +477,8 @@ func (h *Home) Issue(ctx context.Context, wrapping string, p Policy, now time.Ti
 
 // Rotate adds a new key for a role while the old one keeps working. For the
 // root it replaces the key in one step, signed by both.
-func (h *Home) Rotate(wrapping string, r keystore.Role, now time.Time) (int64, error) {
-	return h.change(wrapping, now, func(s *keystore.Store, k *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error) {
+func (h *Home) Rotate(keys string, r keystore.Role, now time.Time) (int64, error) {
+	return h.change(keys, r, now, func(s *keystore.Store, k *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error) {
 		if r == keystore.Root {
 			p, e := s.Generate(keystore.Root)
 			if e != nil {
@@ -436,9 +492,6 @@ func (h *Home) Rotate(wrapping string, r keystore.Role, now time.Time) (int64, e
 			k.Roots = [][]byte{p}
 			return []ed25519.PrivateKey{key}, []retired{old}, nil
 		}
-		if !r.Valid() {
-			return nil, nil, errors.New("unknown role: use catalog, acquisition, authority, agent or root")
-		}
 		var e error
 		k.Keys, e = h.addKey(s, k.Keys, r, now.Unix())
 		return nil, nil, e
@@ -447,8 +500,11 @@ func (h *Home) Rotate(wrapping string, r keystore.Role, now time.Time) (int64, e
 
 // Retire drops every key of a role except the newest and deletes the old
 // private keys. It refuses while the published catalog still needs one.
-func (h *Home) Retire(wrapping string, r keystore.Role, now time.Time) (int64, error) {
-	return h.change(wrapping, now, func(_ *keystore.Store, k *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error) {
+func (h *Home) Retire(keys string, r keystore.Role, now time.Time) (int64, error) {
+	return h.change(keys, r, now, func(_ *keystore.Store, k *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error) {
+		if r == keystore.Root {
+			return nil, nil, errors.New("rotate already replaces the root key in one step")
+		}
 		keep, e := newest(*k, r)
 		if e != nil {
 			return nil, nil, e
@@ -481,21 +537,33 @@ type retired struct {
 	id   string
 }
 
-func (h *Home) change(wrapping string, now time.Time, edit func(*keystore.Store, *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error)) (int64, error) {
+// change edits the key list. It needs the root's unlock file and the one for the
+// duty whose key changes.
+func (h *Home) change(keys string, r keystore.Role, now time.Time, edit func(*keystore.Store, *anchor.KeySet) ([]ed25519.PrivateKey, []retired, error)) (int64, error) {
 	unlock, e := statefile.Lock(h.dir, "issue.lock")
 	if e != nil {
 		return 0, errors.New("the home folder is not usable")
 	}
 	defer unlock()
-	s, e := h.store(wrapping)
+	d, e := dutyOf(r)
 	if e != nil {
 		return 0, e
+	}
+	top, e := h.store(rootDuty, rootDuty.file(keys))
+	if e != nil {
+		return 0, e
+	}
+	s := top
+	if d != rootDuty {
+		if s, e = h.store(d, d.file(keys)); e != nil {
+			return 0, e
+		}
 	}
 	a, set, e := h.anchorState()
 	if e != nil {
 		return 0, e
 	}
-	root, e := s.Signer(keystore.Root, keystore.ID(set.Roots[0]))
+	root, e := top.Signer(keystore.Root, keystore.ID(set.Roots[0]))
 	if e != nil {
 		return 0, errors.New("the root key cannot be unlocked")
 	}

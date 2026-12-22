@@ -8,7 +8,7 @@ P2: Context Passport, historical revision inspection, relationship graph, verifi
 
 All features remain planned; acceptance requires source ACL enforcement, provenance, explicit partial failures, correct task outcomes, user control and tested portability.
 
-Document revision: rev.8 | Edition: 0.1.0 planning | Last edited: 2026-12-22T12:12:39+00:00
+Document revision: rev.9 | Edition: 0.1.0 planning | Last edited: 2026-12-22T12:51:17+00:00
 
 Initial offline compiler fixture exists on development branch; production resolver, trusted adapters, relevance ranking, token budget, conflict resolution and authentication remain planned.
 
@@ -23,3 +23,5 @@ Key storage, rotation and current-catalog selection exist as prototypes. Wrappin
 A first local service and command-line tool exist for lab use. Separate issuer, refresher and agent accounts, OpenCloud sources in the service, MCP, and managed start-up remain planned.
 
 A first MCP interface exists for lab use. MCP over HTTP, Identity-based sign-in and Mesh registration remain planned.
+
+Lab keys are now separated by job. Separate operating system accounts, a way to deliver the catalog and key list between them, and a separate source refresher remain planned.
