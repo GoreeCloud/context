@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.15 | Edition: 0.1.0 development | Last edited: 2026-12-23T03:57:15+00:00
+Document revision: rev.16 | Edition: 0.1.0 development | Last edited: 2026-12-23T04:41:09+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -234,11 +234,11 @@ The checker is `internal/suspect`. It uses only the Go standard library, reads n
 - **Nothing is taken over:** setup stops if an account, folder, service or program with the same name exists.
 - **All or nothing:** if a step fails, everything made so far is removed, except a file that a person added meanwhile. Each step is written down before it happens, so an interrupted setup can be removed too.
 - **Removal follows that record** and refuses one that names anything setup never makes. Files that a person added or changed are kept unless `-delete-files` is given. The keys are deleted for good.
-- **Renewal:** a schedule runs `lab renew` every two minutes. It extends the last approval only while the policy and every file are unchanged, and for at most 30 days after a person last said yes. It also works after a restart.
+- **Renewal:** a schedule runs `lab renew` every two minutes. It extends the last approval only while the policy and every file are unchanged, and for at most 30 days after a person last said yes. It also works after a restart. It does not start a service that someone stopped.
 
 Evidence: `scripts/check-install.sh` starts a throwaway machine from the computer's own system files, with systemd and no network, and deletes it afterwards. There it sets Context up, uses it, tries to get around it, removes it, and compares accounts, folders and services with the state before. It also cuts setup off at many different moments, and restarts the machine. CI runs the same checks, except the restart, on its own throwaway machine. Unit tests make every single step fail once.
 
-Tested with systemd 257 on Debian 13. Other systems have not been tried.
+Tested with systemd 257 on Debian 13, and by CI on the system of its Ubuntu runner. Other systems have not been tried.
 
 Limits:
 

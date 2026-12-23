@@ -241,7 +241,8 @@ WantedBy=multi-user.target
 `,
 		renewal: `[Unit]
 Description=Renew the last GoreeCloud Context approval while nothing has changed
-` + about + `Requires=` + mainUnit + `
+` + about + `# Not Requires, which would start a service that someone stopped.
+Requisite=` + mainUnit + `
 After=` + mainUnit + `
 ConditionPathExists=` + base + `/issuer/approved.json
 
@@ -383,6 +384,11 @@ func (m *Machine) Install(ctx context.Context, now time.Time) (err error) {
 	if e := m.clear(); e != nil {
 		return e
 	}
+	// Before anything can be undone: if another setup made this folder a moment
+	// ago, then its record is in there.
+	if e := os.Mkdir(m.at(base), 0755); e != nil {
+		return fmt.Errorf("the main folder cannot be made; nothing was changed: %w", e)
+	}
 	defer func() {
 		if err == nil {
 			return
@@ -406,9 +412,6 @@ func (m *Machine) Install(ctx context.Context, now time.Time) (err error) {
 		return nil
 	}
 	m.log = log{Version: 1}
-	if e := os.Mkdir(m.at(base), 0755); e != nil {
-		return step(e, "the main folder cannot be made")
-	}
 	// Mkdir obeys the caller's umask; Chmod does not.
 	if e := errors.Join(os.Chmod(m.at(base), 0755), m.making(made{Kind: "folder", Name: base})); e != nil {
 		return step(e, "the main folder cannot be prepared")

@@ -85,7 +85,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.8 | Edition: 0.1.0 development | Last edited: 2026-12-23T03:57:15+00:00
+Document revision: rev.9 | Edition: 0.1.0 development | Last edited: 2026-12-23T04:41:09+00:00
 
 ## Connecting an AI program
 
@@ -198,6 +198,8 @@ After you approve, a schedule keeps the approval going for up to 30 days while n
 ```bash
 sudo journalctl -u gc-context-renew.service
 ```
+
+To pause Context until the next restart of the machine, run `sudo systemctl stop gc-context.service`. Start it again with `start`.
 
 To take everything away:
 

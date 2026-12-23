@@ -84,6 +84,8 @@ s1=$(as gc-context $G lab status -home $B/service | grep sequence); sleep 1; sys
 s2=$(as gc-context $G lab status -home $B/service | grep sequence); [ "$s1" != "$s2" ] || fail "not renewed"
 ok "The schedule's job renewed the approval"
 systemctl restart gc-context.service; ask > /tmp/a; grep -q 'Backup finished' /tmp/a; ok "It still answers after a restart"
+systemctl stop gc-context.service; refused '' systemctl start gc-context-renew.service; if systemctl is-active -q gc-context.service; then fail "the schedule started a stopped service"; fi
+systemctl start gc-context.service; ask >/dev/null; ok "A service that someone stopped stays stopped"
 
 pid=$(systemctl show -p MainPID --value gc-context.service)
 [ "$(ps -o user:32= -p "$pid" | tr -d ' ')" = gc-context ] || fail "account"
@@ -129,13 +131,22 @@ ok "An account that was already there was left alone"
 mkdir /etc/systemd/system/gc-context.service.d; refused 'already exists' "$gc" lab install -yes; rmdir /etc/systemd/system/gc-context.service.d
 mount -t tmpfs -o ro none /etc/systemd/system; refused 'Everything was undone' "$gc" lab install -yes; umount /etc/systemd/system
 same /tmp/before "a failed setup left something behind"; ok "A setup that failed halfway undid itself"
+# Cut setup off at moments spread over the time it takes on this machine. Every
+# second time, the system tools it had started are killed with it.
+now() { date +%s%N; }
+a=$(now); "$gc" lab install -yes >/dev/null 2>/tmp/e || fail "setup"; took=$(( $(now) - a )); "$gc" lab remove -yes >/dev/null 2>/tmp/e || fail "removal"
 done=0
-for t in 0.02 0.04 0.06 0.08 0.10 0.12 0.15 0.18 0.22 0.26 0.30 0.35 0.40 0.50 0.60 0.80; do
-  code=0; { timeout -s KILL $t "$gc" lab install -yes; } >/dev/null 2>&1 || code=$?; sleep 0.7
-  if [ -e $B ]; then [ $code != 137 ] || done=$((done+1)); "$gc" lab remove -yes >/tmp/e 2>&1 || grep -q 'only an empty folder' /tmp/e || fail "after an interruption at $t s"; fi
-  same /tmp/before "an interruption at $t s left something behind"
+for i in $(seq 16); do
+  setsid "$gc" lab install -yes >/dev/null 2>&1 & pid=$!
+  sleep "$(printf '%d.%09d' $((took*i/18/1000000000)) $((took*i/18%1000000000)))"
+  target=$pid; [ $((i%2)) = 0 ] || target=-$pid
+  kill -KILL -- $target 2>/dev/null || true
+  code=0; wait $pid 2>/dev/null || code=$?; sleep 1
+  if [ $code = 137 ]; then done=$((done+1)); fi
+  if [ -e $B ]; then "$gc" lab remove -yes >/tmp/e 2>&1 || grep -q 'only an empty folder' /tmp/e || fail "after interruption $i"; fi
+  same /tmp/before "interruption $i left something behind"
 done
-[ $done -ge 3 ] || fail "no interruption hit the setup"
+[ $done -ge 8 ] || fail "only $done interruptions hit the setup"
 "$gc" lab install -yes >/dev/null 2>/tmp/e || fail "setup after the interruptions"; issue; ask >/dev/null; "$gc" lab remove -yes >/dev/null 2>/tmp/e || fail "removal after the interruptions"
 same /tmp/before "something was left behind at the end"
 ok "Setup was cut off at $done different moments, and removal cleaned up each time"

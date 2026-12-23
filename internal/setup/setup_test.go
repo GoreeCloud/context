@@ -226,6 +226,21 @@ func TestNothingIsTakenOver(t *testing.T) {
 	}
 }
 
+// Two setups at the same moment: the slower one must not touch the other's work.
+func TestTwoSetups(t *testing.T) {
+	f := newFake(t)
+	id := f.id
+	f.id = func(kind, name string) (int, bool) {
+		_ = os.Mkdir(f.at(base), 0755)
+		_ = os.WriteFile(f.at(record), []byte("theirs"), 0600)
+		return id(kind, name)
+	}
+	e := f.Install(context.Background(), time.Now())
+	if raw, _ := os.ReadFile(f.at(record)); e == nil || !strings.Contains(e.Error(), "nothing was changed") || string(raw) != "theirs" || len(f.commands) != 0 {
+		t.Fatal(e, string(raw), f.commands)
+	}
+}
+
 func TestYourFilesAreKept(t *testing.T) {
 	change := func(f *fake) {
 		for p, text := range map[string]string{files + "/status.md": "changed", files + "/mine.md": "mine", policy: "{}"} {
@@ -352,6 +367,9 @@ func TestUnits(t *testing.T) {
 				t.Errorf("%s lacks %q", name, want)
 			}
 		}
+	}
+	if !strings.Contains(u[renewal], "\nRequisite="+mainUnit+"\n") || strings.Contains(u[renewal], "\nRequires=") {
+		t.Error("the renewal would start a service that someone stopped")
 	}
 	if !strings.Contains(u[mainUnit], "User=gc-context\nGroup="+callers+"\n") || !strings.Contains(u[renewal], "User=gc-context-issuer\n") || !strings.Contains(u[mainUnit], "ReadWritePaths="+base+"/service\n") || !strings.Contains(u[renewal], "ReadWritePaths="+base+"/issuer\n") {
 		t.Error("wrong account or folder")
