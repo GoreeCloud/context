@@ -2,7 +2,7 @@
 
 No production software functionality is verified. The repository was initialized with a README and Apache-2.0 LICENSE; this documentation change establishes planning only. No server, connector, compiler, CLI, MCP endpoint, user interface, deployment or performance result is claimed. Future entries must identify exact revision, platform, test and limitations.
 
-Document revision: rev.14 | Edition: 0.1.0 planning | Last edited: 2026-12-23T03:57:15+00:00
+Document revision: rev.15 | Edition: 0.1.0 planning | Last edited: 2026-12-23T09:56:49+00:00
 
 Development branch: offline Go compiler and fixture CLI, exact required pins, workspace/project and source filtering, external allow flags, deterministic ordering and byte budget. VPS Go 1.27.5 vet/build and all fixture tests passed; compiler coverage 85.0%, CLI 78.9%. No live authorization or model tokens measured.
 
@@ -27,3 +27,5 @@ Automatic renewal in the lab that stops when the policy or an approved file chan
 Review before approval in the lab: shows new lines and changed settings, warns about text that looks like orders to an AI or that cannot be seen, and publishes only after a typed yes or a matching review code. The warnings catch only blunt English wording and miss most others.
 
 Lab setup and removal on Linux with systemd: separate accounts, a confined service, automatic start, and renewal of the last approval while nothing changes, for up to 30 days. Tested only on throwaway machines.
+
+Official icon in `assets/`, approved by the founder on 2026-12-23. Only the README shows it; there is no app, site or package yet.

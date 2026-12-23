@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.16 | Edition: 0.1.0 development | Last edited: 2026-12-23T04:41:09+00:00
+Document revision: rev.17 | Edition: 0.1.0 development | Last edited: 2026-12-23T09:56:49+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -247,4 +247,4 @@ Limits:
 - The first keys are made in one place by the administrator, then moved apart.
 - Any caller can keep the service busy, and its answers are not signed.
 - GoreeCloud Containers has nothing to install yet, so systemd runs the service directly.
-- An official Context icon does not exist yet. GoreeCloud requires one before a real installation.
+- The [official icon](../assets/README.md) exists. Only the README shows it, because Context has no app or site yet.
