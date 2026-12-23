@@ -46,13 +46,15 @@ as() { local u=$1; shift; (cd /; runuser -u "$u" -- "$@"); }
 review() { as gc-context-issuer $G lab review -home $B/issuer -policy $C/policy.json; }
 issue() { local code; code=$(review | sed -n 's/^Review code: //p'); as gc-context-issuer $G lab issue -home $B/issuer -keys $B/issuer-keys -policy $C/policy.json -reviewed "$code" >/dev/null; }
 ask() { as gc-context-agent $G lab ask -home $B/agent -agent-key-file $B/agent-keys/agent.key; }
-# Everything that setup could change, except logs and other programs' state.
+# Everything that setup could change, except logs and other programs' state. The
+# account tools leave a lock file when they are killed, and clear it when they
+# are used again. The last check below makes sure that they still work.
 snapshot() {
   { getent passwd; getent group
     find /etc -xdev -printf '%p %y %m %U %G %s %l\n' 2>/dev/null || true
     find /usr/local/bin /var/lib -maxdepth 1 -printf '%p %y %m %U %G %l\n' 2>/dev/null || true
     ls -A /run | grep gc-context || true; systemctl list-unit-files --no-legend || true
-  } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)-? |^/etc/\.pwd\.lock |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | sort
+  } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)(-|\.lock)? |^/etc/\.pwd\.lock |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | sort
 }
 
 if [ "$1" = before-restart ]; then "$gc" lab install -yes >/dev/null; issue; ask >/dev/null; exit; fi
@@ -134,5 +136,7 @@ for t in 0.02 0.04 0.06 0.08 0.10 0.12 0.15 0.18 0.22 0.26 0.30 0.35 0.40 0.50 0
   same /tmp/before "an interruption at $t s left something behind"
 done
 [ $done -ge 3 ] || fail "no interruption hit the setup"
+"$gc" lab install -yes >/dev/null 2>/tmp/e || fail "setup after the interruptions"; issue; ask >/dev/null; "$gc" lab remove -yes >/dev/null 2>/tmp/e || fail "removal after the interruptions"
+same /tmp/before "something was left behind at the end"
 ok "Setup was cut off at $done different moments, and removal cleaned up each time"
 echo "All $n setup checks passed."
