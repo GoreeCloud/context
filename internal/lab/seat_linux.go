@@ -284,7 +284,14 @@ func (h *Home) Split(name, to string) (err error) {
 	if e != nil || statefile.Write(to, configName, raw, true) != nil {
 		return bad
 	}
+	// What was approved before goes along, so the next review can compare.
+	if d == issuerDuty && statefile.Exists(h.dir, approvedName) && !move(h.dir, to, approvedName, maxApproved) {
+		return bad
+	}
 	complete = true
+	if d == issuerDuty {
+		_ = os.Remove(h.sub(approvedName))
+	}
 	if os.RemoveAll(h.storeDir(d)) != nil {
 		return fmt.Errorf("the new folder is ready, but the old copy of the %s keys could not be deleted", d)
 	}

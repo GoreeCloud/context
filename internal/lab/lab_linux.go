@@ -383,18 +383,15 @@ type Issued struct {
 	approved *approval
 }
 
-// approval is what a person agreed to when they ran issue: the policy and the
-// exact content of every file.
-type approval struct {
-	policy string
-	files  map[string]string
-}
-
-// Issue reads the source files, classifies them by policy, and publishes a
-// signed catalog, head and source manifest together. It needs only the issuer's
-// unlock file from the keys folder.
-func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time) (Issued, error) {
-	return h.issue(ctx, keys, p, now, nil)
+// Issue publishes what was reviewed: a signed catalog, head and source
+// manifest together. Call it only after a person said yes to the review. It
+// refuses if the policy or a file is no longer what was shown. It needs only the
+// issuer's unlock file from the keys folder.
+func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time, r Review) (Issued, error) {
+	if r.approval == nil {
+		return Issued{}, errors.New("nothing was reviewed")
+	}
+	return h.issue(ctx, keys, p, now, *r.approval)
 }
 
 // Renew extends an approval without a person looking. It refuses if the policy
@@ -404,18 +401,18 @@ func (h *Home) Renew(ctx context.Context, keys string, p Policy, now time.Time, 
 	if last.approved == nil {
 		return Issued{}, errors.New("there is no approval to renew; run issue")
 	}
-	return h.issue(ctx, keys, p, now, last.approved)
+	return h.issue(ctx, keys, p, now, *last.approved)
 }
 
-func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, was *approval) (Issued, error) {
+func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, was approval) (Issued, error) {
 	var none Issued
 	rules, e := json.Marshal(p)
 	if e != nil {
 		return none, errors.New("the policy cannot be encoded")
 	}
 	is := &approval{policy: trust.Digest(rules), files: map[string]string{}}
-	if was != nil && was.policy != is.policy {
-		return none, errors.New("the policy changed since it was approved; look at it, then run issue again")
+	if was.policy != is.policy {
+		return none, errors.New("the policy changed since it was last looked at; look at it, then run issue again")
 	}
 	unlock, e := statefile.Lock(h.dir, "issue.lock")
 	if e != nil {
@@ -451,8 +448,8 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 		}
 		refs[f.ID] = ref
 		is.files[f.ID] = m.SHA256
-		if was != nil && was.files[f.ID] != m.SHA256 {
-			return none, fmt.Errorf("file %q changed since it was approved; look at it, then run issue again", f.ID)
+		if was.files[f.ID] != m.SHA256 {
+			return none, fmt.Errorf("file %q changed since it was last looked at; look at it, then run issue again", f.ID)
 		}
 		pins = append(pins, resolver.Pin{Ref: ref, Kind: f.Kind, SHA256: m.SHA256, ExternalAllowed: f.External})
 		binds = append(binds, source.Binding{Ref: ref, RelativePath: f.Path, Expected: m})
@@ -519,6 +516,12 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 	acq, e := trust.SignAcquisition(private[keystore.Acquisition], raw)
 	if e != nil {
 		return none, errors.New("the source list cannot be signed")
+	}
+	// Kept first: if publishing fails, the person still said yes to this.
+	if was.record != nil {
+		if e = statefile.Write(h.dir, approvedName, was.record, false); e != nil {
+			return none, errors.New("the approval cannot be recorded")
+		}
 	}
 	if e = h.publish(ctx, bundle{Catalog: catalog, Head: head, Acquisitions: []trust.Envelope{acq}}, now); e != nil {
 		return none, e

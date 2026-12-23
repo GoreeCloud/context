@@ -22,7 +22,8 @@ const labUsage = `usage: gc-context lab COMMAND [options]
 
   demo      run every step once with made-up files, then delete them
   init      create keys and trust state in a new home folder
-  issue     approve the source files by policy and publish a signed catalog
+  review    show what an approval would cover, what changed, and warnings
+  issue     show the same, ask for a yes, then publish a signed catalog
   serve     answer requests on a private local socket (no network port)
   ask       ask the running service as the lab's agent
   mcp       let a local AI program ask, using MCP 2026-07-28 on stdin and stdout
@@ -41,7 +42,9 @@ For running each job under its own account:
 Lab mode keeps every key on one machine, under one account. Do not use it for real family data.
 Run "gc-context lab COMMAND -h" for options.`
 
-func labCommand(args []string, in io.Reader, out io.Writer) error {
+// labCommand writes results to out, and anything meant for a person who is asked
+// to decide something to notes.
+func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 	if len(args) == 0 {
 		return errors.New(labUsage)
 	}
@@ -51,7 +54,7 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 	f := flag.NewFlagSet("gc-context lab "+name, flag.ContinueOnError)
 	f.SetOutput(out)
 	if name == "mcp" {
-		f.SetOutput(os.Stderr) // Only MCP messages may appear on stdout.
+		f.SetOutput(notes) // Only MCP messages may appear on stdout.
 	}
 	home := f.String("home", "", "lab home folder")
 	show := func(v any) error {
@@ -114,10 +117,26 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		}
 		fmt.Fprintln(out, "Lab home created. Keep the key files safe; without them the keys cannot be used.")
 		return nil
+	case "review":
+		policy := f.String("policy", "", "policy file")
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		p, e := lab.LoadPolicy(*policy)
+		if e != nil {
+			return e
+		}
+		r, e := h.Review(ctx, p)
+		if e != nil {
+			return e
+		}
+		return r.Print(out, colorful(out))
 	case "issue":
 		policy := f.String("policy", "", "policy file")
 		keys := keysFlag("folder with issuer.key")
 		every := f.Duration("every", 0, "keep renewing at this interval while nothing has changed, for example 2m")
+		code := f.String("reviewed", "", "for scripts: approve without asking, if this is the code that review printed")
 		h, e := open()
 		if e != nil {
 			return e
@@ -129,7 +148,14 @@ func labCommand(args []string, in io.Reader, out io.Writer) error {
 		if e != nil {
 			return e
 		}
-		i, e := h.Issue(ctx, *keys, p, time.Now())
+		r, e := h.Review(ctx, p)
+		if e != nil {
+			return e
+		}
+		if e = confirm(ctx, in, notes, r, *code); e != nil {
+			return e
+		}
+		i, e := h.Issue(ctx, *keys, p, time.Now(), r)
 		for {
 			if e != nil {
 				return e

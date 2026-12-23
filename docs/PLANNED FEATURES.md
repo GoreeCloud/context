@@ -8,7 +8,7 @@ P2: Context Passport, historical revision inspection, relationship graph, verifi
 
 All features remain planned; acceptance requires source ACL enforcement, provenance, explicit partial failures, correct task outcomes, user control and tested portability.
 
-Document revision: rev.11 | Edition: 0.1.0 planning | Last edited: 2026-12-22T23:46:02+00:00
+Document revision: rev.12 | Edition: 0.1.0 planning | Last edited: 2026-12-23T02:49:20+00:00
 
 Initial offline compiler fixture exists on development branch; production resolver, trusted adapters, relevance ranking, token budget, conflict resolution and authentication remain planned.
 
@@ -28,4 +28,4 @@ Lab keys are now separated by job. Separate operating system accounts, a way to 
 
 Separate accounts exist for lab use. Account setup, service units, per-account limits, signed answers and a separate source refresher remain planned.
 
-- Before approval, show what changed and warn when an ordinary file contains text that looks like orders to an AI.
+Review before approval exists in the lab. A review screen outside the terminal, and warnings in other languages, remain planned.

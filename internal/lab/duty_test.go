@@ -119,7 +119,7 @@ func TestEachDutyWorksAlone(t *testing.T) {
 			t.Errorf("%s: %v", what, e)
 		}
 	}
-	issue := func(dir string) error { _, e := r.h.Issue(ctx, dir, r.policy, time.Now()); return e }
+	issue := func(dir string) error { _, e := unseen(ctx, r.h, dir, r.policy, time.Now()); return e }
 	rotate := func(dir string, k keystore.Role) error { _, e := r.h.Rotate(dir, k, time.Now()); return e }
 	retire := func(dir string, k keystore.Role) error { _, e := r.h.Retire(dir, k, time.Now()); return e }
 	root, iss, agent := r.only(rootDuty), r.only(issuerDuty), r.only(agentDuty)

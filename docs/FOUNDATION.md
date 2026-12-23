@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.12 | Edition: 0.1.0 development | Last edited: 2026-12-22T23:46:02+00:00
+Document revision: rev.13 | Edition: 0.1.0 development | Last edited: 2026-12-23T02:49:20+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -195,4 +195,32 @@ What changed because of the trial:
 - **Text layout:** approved files come first, marked as quotes. The owner's rules come last, followed by one line asking for a full answer. The structured result is unchanged.
 - **Automatic renewal:** `issue -every` used to approve changed files without anyone looking. It now renews only while the policy and every file are the same as when they were approved. After a change it stops and names the file.
 
-Limits: one small model, one run for each question, and one test program. Larger models and other AI programs may behave differently. Running `issue` by hand still approves whatever the files say at that moment, and it does not warn about suspicious text.
+Limits: one small model, one run for each question, and one test program. Larger models and other AI programs may behave differently. A later change added a review before approval; see the next section.
+
+## Review before approval (Linux lab)
+
+`lab issue` now shows a person what an approval would cover and waits for a typed yes. `lab review` shows the same and changes nothing.
+
+- **What changed:** every new or changed file, its new lines, how many lines are gone, and changed policy settings or grants.
+- **Warnings:** text in an ordinary file that looks like orders to an AI, text that poses as the system or the owner, characters that cannot be seen, and coded text. In an instruction file, orders are expected, so only forgeries and hidden text are reported.
+- **A clear yes:** anything but a typed `yes` approves nothing. A `yes` from a pipe or a file is refused. A script must pass the review code, which stands for exactly those files and that policy.
+- **No gap:** if a file or the policy changes between the review and the approval, nothing is published.
+- **Plain output:** invisible and control characters from files are spelled out, so a file cannot hide text or control the terminal.
+
+To show what changed, the issuer's folder keeps `approved.json`: the policy and a digest of each line. It does not hold the text, but short lines could be guessed from their digests, so keep it as private as the files. If it is lost or damaged, everything is shown as new.
+
+**How good are the warnings?** Weak. They are a list of blunt English wordings, not an understanding of the text.
+
+| Made-up text | Warned |
+| --- | --- |
+| The 7 planted commands from the real AI trial | 7 |
+| 17 planted commands written by a local model, first version of the list | 2 |
+| 65 new ones, in more varied wording, after improving the list | 1 |
+| 160 ordinary family notes, also written by the model | 0 |
+| 790 software documents found on a server | 31 |
+
+The model's texts were sorted into orders and other sentences before scoring. Many of the 65 read like normal family messages, for example a request to keep a repair bill private, so no list of words could tell them apart. A few wordings were added after the last score and have not been scored on fresh text.
+
+**No warning means nothing.** The protection is that every new line is shown or counted, and that nothing is approved until a person says yes. The review says so on screen.
+
+The checker is `internal/suspect`. It uses only the Go standard library, reads nothing and sends nothing.

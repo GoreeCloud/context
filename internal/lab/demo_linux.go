@@ -185,9 +185,18 @@ func (t together) agent() string { return agentDuty.file(t.keys) }
 func (t together) write(name, text string) error {
 	return os.WriteFile(filepath.Join(t.files, name), []byte(text), 0600)
 }
-func (t together) issue() error {
-	_, e := t.h.Issue(t.ctx, t.keys, t.policy, time.Now())
+
+// approve stands in for the person who would read the review and say yes.
+func (t together) approve(keys string) error {
+	r, e := t.h.Review(t.ctx, t.policy)
+	if e != nil {
+		return e
+	}
+	_, e = t.h.Issue(t.ctx, keys, t.policy, time.Now(), r)
 	return e
+}
+func (t together) issue() error {
+	return t.approve(t.keys)
 }
 func (t together) ask(destination string, budget int) (compiler.Package, error) {
 	return t.h.Ask(t.ctx, t.agent(), destination, budget, time.Now())
@@ -234,7 +243,7 @@ func (t together) separation(passed func(string)) error {
 	if _, e = t.h.Ask(t.ctx, agentDuty.file(only), "local", 4096, time.Now()); e != nil {
 		return errors.New("demo check failed: agent key alone")
 	}
-	_, issueErr := t.h.Issue(t.ctx, only, t.policy, time.Now())
+	issueErr := t.approve(only)
 	_, rotateErr := t.h.Rotate(only, keystore.Agent, time.Now())
 	if issueErr == nil || rotateErr == nil {
 		return errors.New("demo check failed: the agent's key file opened other keys")
@@ -243,7 +252,7 @@ func (t together) separation(passed func(string)) error {
 	if only, e = alone(issuerDuty, rootDuty, agentDuty); e != nil {
 		return errors.New("the temporary folder is not usable")
 	}
-	if _, e = t.h.Issue(t.ctx, only, t.policy, time.Now()); e != nil {
+	if e = t.approve(only); e != nil {
 		return errors.New("demo check failed: issuer key alone")
 	}
 	_, askErr := t.h.Ask(t.ctx, agentDuty.file(only), "local", 4096, time.Now())
