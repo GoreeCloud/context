@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,7 +29,7 @@ func TestLabCommands(t *testing.T) {
 	call := func(args ...string) (string, error) {
 		var out bytes.Buffer
 		defer func() { all.WriteString(out.String()) }()
-		e := labCommand(args, strings.NewReader(""), &out)
+		e := labCommand(args, strings.NewReader("yes\n"), &out, io.Discard)
 		return out.String(), e
 	}
 	if _, e = call("init", "-home", home, "-keys", keys, "-source", "../../examples/lab/files"); e != nil {
@@ -75,7 +76,7 @@ func TestLabMCPCommand(t *testing.T) {
 	agent := filepath.Join(keys, "agent.key")
 	call := func(in string, args ...string) (string, error) {
 		var out bytes.Buffer
-		e := labCommand(args, strings.NewReader(in), &out)
+		e := labCommand(args, strings.NewReader(in), &out, io.Discard)
 		return out.String(), e
 	}
 	if _, e = call("", "init", "-home", home, "-keys", keys, "-source", "../../examples/lab/files"); e != nil {
@@ -107,7 +108,7 @@ func TestLabSplitCommands(t *testing.T) {
 	}
 	call := func(args ...string) (string, error) {
 		var out bytes.Buffer
-		e := labCommand(args, strings.NewReader(""), &out)
+		e := labCommand(args, strings.NewReader("yes\n"), &out, io.Discard)
 		return out.String(), e
 	}
 	must := func(args ...string) string {
@@ -178,7 +179,7 @@ func TestIssueEveryStopsAtAChange(t *testing.T) {
 	}
 	run := func(args ...string) error {
 		var out bytes.Buffer
-		return labCommand(args, strings.NewReader(""), &out)
+		return labCommand(args, strings.NewReader("yes\n"), &out, io.Discard)
 	}
 	if e = run("init", "-home", p("home"), "-keys", p("keys"), "-source", p("files")); e != nil {
 		t.Fatal(e)

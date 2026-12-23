@@ -22,6 +22,15 @@ import (
 
 var ctx = context.Background()
 
+// unseen approves whatever the files say. Only tests may do this.
+func unseen(ctx context.Context, h *Home, keys string, p Policy, now time.Time) (Issued, error) {
+	r, e := h.Review(ctx, p)
+	if e != nil {
+		return Issued{}, e
+	}
+	return h.Issue(ctx, keys, p, now, r)
+}
+
 type rig struct {
 	t                        *testing.T
 	base, files, keys, agent string
@@ -65,7 +74,7 @@ func (r *rig) write(name, text string) {
 }
 func (r *rig) issue() {
 	r.t.Helper()
-	if _, e := r.h.Issue(ctx, r.keys, r.policy, time.Now()); e != nil {
+	if _, e := unseen(ctx, r.h, r.keys, r.policy, time.Now()); e != nil {
 		r.t.Fatal(e)
 	}
 }
@@ -173,7 +182,7 @@ func TestInitRefusals(t *testing.T) {
 	}
 }
 func (r *rig) issueErr() error {
-	_, e := r.h.Issue(ctx, r.keys, r.policy, time.Now())
+	_, e := unseen(ctx, r.h, r.keys, r.policy, time.Now())
 	return e
 }
 
@@ -245,7 +254,7 @@ func TestIssueRefusals(t *testing.T) {
 func TestRenewalNeedsUnchangedFiles(t *testing.T) {
 	r := setup(t)
 	r.serve(time.Now)
-	first, e := r.h.Issue(ctx, r.keys, r.policy, time.Now())
+	first, e := unseen(ctx, r.h, r.keys, r.policy, time.Now())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -294,7 +303,7 @@ func TestRenewalNeedsUnchangedFiles(t *testing.T) {
 		t.Fatal(e)
 	}
 	r.write("note.md", "new text")
-	third, e := r.h.Issue(ctx, r.keys, r.policy, time.Now())
+	third, e := unseen(ctx, r.h, r.keys, r.policy, time.Now())
 	if e != nil {
 		t.Fatal(e)
 	}

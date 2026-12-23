@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.14 | Edition: 0.1.0 planning | Last edited: 2026-12-22T23:46:02+00:00
+Document revision: rev.15 | Edition: 0.1.0 planning | Last edited: 2026-12-23T02:49:20+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -34,3 +34,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-22: the lab's jobs can run under separate accounts. New commands: `split`, `newkey`, `approve`, `deliver` and `forget`, and `init -socket`. `rotate` and `retire` now also print retired key IDs. CI runs the account check in an empty container. No release.
 
 2026-12-22: `lab issue -every` no longer approves changed files. MCP text now quotes files first and puts the rules last. Results of the first trial with a real model added to the foundation page.
+
+2026-12-22: `lab issue` shows a review and asks for a typed yes. New: `lab review`, and `issue -reviewed CODE` for scripts. Behavior change: scripts that ran `issue` without `-reviewed` now stop. No release.

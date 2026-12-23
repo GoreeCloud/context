@@ -71,7 +71,7 @@ func do(j job) (o outcome) {
 	agent := agentDuty.file(j.Keys)
 	switch j.Op {
 	case "issue":
-		_, e = h.Issue(ctx, j.Keys, demoPolicy(), time.Now())
+		_, e = unseen(ctx, h, j.Keys, demoPolicy(), time.Now())
 	case "ask":
 		o.Package, e = h.Ask(ctx, agent, j.Destination, j.Budget, time.Now())
 	case "sign":

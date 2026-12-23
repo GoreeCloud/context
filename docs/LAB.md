@@ -21,7 +21,7 @@ Run these from the repository folder. `~/ctxlab` and `~/ctxlab-keys` must not ex
 ./gc-context lab serve -home ~/ctxlab
 ```
 
-Leave that running. In a second terminal:
+`issue` lists the files and asks. Type `yes`. Leave `serve` running. In a second terminal:
 
 ```bash
 ./gc-context lab ask -home ~/ctxlab -agent-key-file ~/ctxlab-keys/agent.key
@@ -78,14 +78,14 @@ You decide what each file is. Text inside a file never does.
 The agent is told only that the request was refused. Common reasons:
 
 - The approval is more than five minutes old. Run `issue`.
-- A file changed after it was approved. Run `issue`.
+- A file changed after it was approved. Run `issue` and read what is new.
 - The size limit is too small for the mandatory instructions. They are never cut short.
 
 ## Removing it
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.5 | Edition: 0.1.0 development | Last edited: 2026-12-22T23:46:02+00:00
+Document revision: rev.7 | Edition: 0.1.0 development | Last edited: 2026-12-23T03:19:12+00:00
 
 ## Connecting an AI program
 
@@ -155,3 +155,28 @@ It builds a test program and runs it in an empty container with no network. Insi
 `issue -every` stops when the policy or a file has changed since you started it. Open the file named in the message. If the change is right, run `issue` again.
 
 Do not approve files that other people can change without reading them first. An AI program can be misled by text inside an approved file.
+
+## Reviewing before you approve
+
+`issue` shows what you are about to approve and then asks. Type `yes` to approve exactly that. Anything else approves nothing.
+
+To look without approving:
+
+```bash
+./gc-context lab review -home ~/ctxlab -policy examples/lab/policy.json
+```
+
+- **new line** shows text that was not there at your last approval.
+- **MOVED** means lines are in a different order. Open the file, because the order can change the meaning.
+- **WARNING** marks text that looks like orders to an AI, or that you cannot see. Open the file and read around it.
+- **SETTING CHANGED** means the policy treats a file differently than before.
+
+The warnings miss most orders that are worded in a new way. Always read the new lines, even when there are no warnings.
+
+A script cannot type yes. It passes the code that `review` printed, and that works only for exactly those files:
+
+```bash
+./gc-context lab issue -home ~/ctxlab -keys ~/ctxlab-keys -policy examples/lab/policy.json -reviewed CODE
+```
+
+Copy the code only after a person has read the review. A script that fetches the code by itself approves without anyone looking.
