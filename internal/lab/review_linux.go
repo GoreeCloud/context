@@ -47,7 +47,7 @@ type approved struct {
 }
 type approvedFile struct {
 	SHA256 string   `json:"sha256"`
-	Lines  []string `json:"lines,omitempty"`
+	Lines  []string `json:"lines"` // Null when there were too many.
 }
 
 // Line is one line of a file.
@@ -63,6 +63,7 @@ type FileReview struct {
 	Lines    int
 	Added    []Line
 	Removed  int
+	Moved    bool     // Lines that stayed are in a different order.
 	Unknown  bool     // Changed, but the earlier lines were not remembered.
 	Settings []string // Policy settings that differ from the last approval.
 	Warnings []suspect.Hit
@@ -77,6 +78,7 @@ type Review struct {
 	Files    []FileReview
 	Gone     []string
 	Grants   []Grant
+	Topics   []string
 	Regrant  bool // Who may receive what, or a required topic, changed.
 	Warnings int
 
@@ -110,7 +112,7 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 	if !known {
 		last = approved{}
 	}
-	r := Review{First: !known, Grants: p.Grants, approval: &approval{policy: trust.Digest(rules), files: map[string]string{}}}
+	r := Review{First: !known, Grants: p.Grants, Topics: p.RequiredTopics, approval: &approval{policy: trust.Digest(rules), files: map[string]string{}}}
 	next := approved{Version: 1, Policy: p, Files: map[string]approvedFile{}}
 	total := 0
 	for _, f := range p.Files {
@@ -145,13 +147,28 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 				left[s]++
 			}
 			x.Removed = len(was.Lines)
+			var stayed []string
+			kept := map[string]int{}
 			for i, s := range sums {
 				if left[s] > 0 {
 					left[s]--
 					x.Removed--
+					kept[s]++
+					stayed = append(stayed, s)
 				} else {
 					x.Added = append(x.Added, Line{i + 1, lines[i]})
 				}
+			}
+			for _, s := range was.Lines {
+				if kept[s] == 0 {
+					continue // Removed.
+				}
+				kept[s]--
+				if stayed[0] != s {
+					x.Moved = true
+					break
+				}
+				stayed = stayed[1:]
 			}
 		}
 		if had {
@@ -249,7 +266,7 @@ func (r Review) Print(w io.Writer, color bool) error {
 		say("\n%s (%s): %s", show(f.ID), show(f.Path), state)
 		what := "Information. The AI is told not to take orders from it."
 		if f.Kind == "instruction" {
-			what = "INSTRUCTION. The AI is told to follow it."
+			what = fmt.Sprintf("INSTRUCTION. The AI is told to follow it. Rank: %s. Topic: %s. Value: %s.", show(f.Tier), show(f.Topic), show(f.Value))
 		}
 		if f.External {
 			what += " May go to outside services."
@@ -263,8 +280,10 @@ func (r Review) Print(w io.Writer, color bool) error {
 		}
 		if f.State != "same" {
 			say("  %d of %d lines are new, %d removed.", len(f.Added), f.Lines, f.Removed)
-			if len(f.Added) == 0 {
-				say("  Lines were removed or moved, or a line ending changed.")
+			if f.Moved {
+				say("  %s lines are in a different order. Open the file to read it.", paint("33", "MOVED:"))
+			} else if len(f.Added)+f.Removed == 0 && f.Lines > 0 {
+				say("  Only the end of the file changed.")
 			}
 		}
 		for i, l := range f.Added {
@@ -288,7 +307,7 @@ func (r Review) Print(w io.Writer, color bool) error {
 	}
 	say("")
 	if r.Regrant {
-		say("%s who may receive files, or a required topic, is different from last time.", paint("33", "CHANGED:"))
+		say("%s who may receive what, a size limit or a required topic is different from last time.", paint("33", "CHANGED:"))
 	}
 	for _, g := range r.Grants {
 		kind := ""
@@ -299,8 +318,17 @@ func (r Review) Print(w io.Writer, color bool) error {
 		for i, id := range g.Files {
 			ids[i] = show(id)
 		}
-		say("Destination %s%s may receive: %s", show(g.Destination), kind, strings.Join(ids, ", "))
+		say("Destination %s%s may receive at most %d bytes of: %s", show(g.Destination), kind, g.MaxBudget, strings.Join(ids, ", "))
 	}
+	topics := "none"
+	if len(r.Topics) > 0 {
+		all := make([]string, len(r.Topics))
+		for i, t := range r.Topics {
+			all[i] = show(t)
+		}
+		topics = strings.Join(all, ", ")
+	}
+	say("Topics that must have an instruction: %s", topics)
 	say("")
 	switch r.Warnings {
 	case 0:

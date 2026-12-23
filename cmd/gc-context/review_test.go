@@ -5,13 +5,16 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 
 	"github.com/GoreeCloud/context/internal/lab"
 )
@@ -93,6 +96,106 @@ func TestIssueAsksFirst(t *testing.T) {
 	}
 	if e = call(strings.NewReader("YES \n"), issue...); e != nil || !strings.Contains(out.String(), `"serve_until"`) || strings.Contains(out.String(), "WARNING") || !strings.Contains(notes.String(), "WARNING: line 1 tries to cancel other instructions") {
 		t.Fatal(e, out.String(), notes.String())
+	}
+}
+
+// pty returns the two ends of a new terminal.
+func pty(t *testing.T) (*os.File, *os.File) {
+	t.Helper()
+	m, e := os.OpenFile("/dev/ptmx", os.O_RDWR|syscall.O_NOCTTY, 0)
+	if e != nil {
+		t.Skip("no terminals here")
+	}
+	t.Cleanup(func() { m.Close() })
+	var n, unlock uint32
+	for request, value := range map[uintptr]*uint32{0x40045431: &unlock, 0x80045430: &n} { // TIOCSPTLCK, TIOCGPTN
+		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, m.Fd(), request, uintptr(unsafe.Pointer(value))); e != 0 {
+			t.Fatal(e)
+		}
+	}
+	s, e := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { s.Close() })
+	return m, s
+}
+
+func TestConfirmOnATerminal(t *testing.T) {
+	m, s := pty(t)
+	screen := make(chan string, 1000)
+	go func() {
+		b := make([]byte, 4096)
+		for {
+			n, e := m.Read(b)
+			if e != nil {
+				close(screen)
+				return
+			}
+			screen <- string(b[:n])
+		}
+	}()
+	wait := func(want string) {
+		t.Helper()
+		var all string
+		for !strings.Contains(all, want) {
+			select {
+			case x := <-screen:
+				all += x
+			case <-time.After(10 * time.Second):
+				t.Fatalf("%q did not appear: %q", want, all)
+			}
+		}
+	}
+	ask := func(notes io.Writer) chan error {
+		done := make(chan error, 1)
+		go func() { done <- confirm(context.Background(), s, notes, lab.Review{}, "") }()
+		return done
+	}
+	end := func(done chan error) error {
+		t.Helper()
+		select {
+		case e := <-done:
+			return e
+		case <-time.After(10 * time.Second):
+			t.Fatal("still waiting")
+			return nil
+		}
+	}
+	// Pasted together with the command, before anything was shown.
+	if _, e := m.WriteString("yes\n"); e != nil {
+		t.Fatal(e)
+	}
+	wait("yes")
+	done := ask(s)
+	wait("anything else to stop: ")
+	select {
+	case e := <-done:
+		t.Fatal("an early yes was used", e)
+	case <-time.After(300 * time.Millisecond):
+	}
+	if _, e := m.WriteString("yes\n"); e != nil {
+		t.Fatal(e)
+	}
+	if e := end(done); e != nil {
+		t.Fatal(e)
+	}
+	done = ask(s)
+	wait("anything else to stop: ")
+	if _, e := m.WriteString("no\n"); e != nil {
+		t.Fatal(e)
+	}
+	if e := end(done); e != errNotApproved {
+		t.Fatal(e)
+	}
+	// The review must be on the screen, not in a file.
+	f, e := os.Create(filepath.Join(t.TempDir(), "log"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer f.Close()
+	if e = end(ask(f)); e == nil || !strings.Contains(e.Error(), "would not be on the screen") {
+		t.Fatal(e)
 	}
 }
 

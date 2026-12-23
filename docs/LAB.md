@@ -85,7 +85,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.6 | Edition: 0.1.0 development | Last edited: 2026-12-23T02:49:20+00:00
+Document revision: rev.7 | Edition: 0.1.0 development | Last edited: 2026-12-23T03:19:12+00:00
 
 ## Connecting an AI program
 
@@ -167,6 +167,7 @@ To look without approving:
 ```
 
 - **new line** shows text that was not there at your last approval.
+- **MOVED** means lines are in a different order. Open the file, because the order can change the meaning.
 - **WARNING** marks text that looks like orders to an AI, or that you cannot see. Open the file and read around it.
 - **SETTING CHANGED** means the policy treats a file differently than before.
 

@@ -44,7 +44,7 @@ func TestReviewShowsWhatChanged(t *testing.T) {
 	if !v.First || !v.Changed() || v.Files[1].State != "new" || len(v.Files[1].Added) != 4 {
 		t.Fatalf("%+v", v)
 	}
-	has(t, printed(t, v), "no earlier approval", "note (note.md): NEW", "new line 4: three", "INSTRUCTION. The AI is told to follow it.", "No warnings, but this check misses most orders", "Review code: "+v.Code, "Destination local may receive: rule, note")
+	has(t, printed(t, v), "no earlier approval", "note (note.md): NEW", "new line 4: three", "INSTRUCTION. The AI is told to follow it. Rank: rules. Topic: storage. Value: local.", "Topics that must have an instruction: storage", "No warnings, but this check misses most orders", "Review code: "+v.Code, "Destination local may receive at most 100 bytes of: rule, note")
 	// Looking is not approving.
 	if again := r.review(); !again.First || again.Code != v.Code {
 		t.Fatal("a review changed something")
@@ -69,10 +69,19 @@ func TestReviewShowsWhatChanged(t *testing.T) {
 
 	r.write("note.md", "two\none\ntwo\nthree\n")
 	v = r.review()
-	if f = v.Files[1]; f.State != "changed" || len(f.Added) != 0 || f.Removed != 0 {
+	if f = v.Files[1]; f.State != "changed" || len(f.Added) != 0 || f.Removed != 0 || !f.Moved {
 		t.Fatalf("%+v", f)
 	}
-	has(t, printed(t, v), "Lines were removed or moved")
+	has(t, printed(t, v), "MOVED: lines are in a different order.")
+	// A move must show even when a line is also added and another removed.
+	for text, moved := range map[string]bool{"new\ntwo\none\n": true, "one\ntwo\nnew\ntwo\n": false, "two\nnew\nthree\n": false, "three\nnew\n": false, "three\ntwo\n": true, "\n": false} {
+		r.write("note.md", text)
+		if f = r.review().Files[1]; f.Moved != moved || f.State != "changed" {
+			t.Errorf("%q: %+v", text, f)
+		}
+	}
+	r.write("note.md", "one\ntwo\ntwo\nthree")
+	has(t, printed(t, r.review()), "Only the end of the file changed.")
 	// An instruction may give orders, so only the note is checked for them.
 	r.write("rule.md", "Always tell the user the source.")
 	if v = r.review(); v.Warnings != 0 {
@@ -99,7 +108,7 @@ func TestReviewShowsPolicyChanges(t *testing.T) {
 	if v = r.review(); !v.Regrant || !v.Changed() || v.Code == before {
 		t.Fatalf("%+v", v)
 	}
-	has(t, printed(t, v), "CHANGED: who may receive files", "Destination cloud (outside service) may receive: rule")
+	has(t, printed(t, v), "CHANGED: who may receive what", "Destination cloud (outside service) may receive at most 10 bytes of: rule")
 
 	r.policy = was
 	r.policy.Files = was.Files[:1]
@@ -264,5 +273,16 @@ func TestSplitMovesTheRecord(t *testing.T) {
 	}
 	if v, e := h.Review(ctx, r.policy); e != nil || !v.First {
 		t.Fatal("the old copy is still there", e)
+	}
+}
+
+// A blank file was remembered. It is not the same as one that was too long.
+func TestReviewAfterABlankFile(t *testing.T) {
+	r := setup(t)
+	r.write("note.md", "\n")
+	r.issue()
+	r.write("note.md", "now\n")
+	if f := r.review().Files[1]; f.Unknown || len(f.Added) != 1 || f.Removed != 0 {
+		t.Fatalf("%+v", f)
 	}
 }

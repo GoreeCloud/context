@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/GoreeCloud/context/internal/lab"
 )
@@ -38,12 +39,22 @@ func confirm(ctx context.Context, in io.Reader, notes io.Writer, r lab.Review, c
 		}
 		return nil
 	}
-	if e := r.Print(notes, colorful(notes)); e != nil {
-		return errNotApproved
-	}
 	// Otherwise "yes | gc-context lab issue" would approve anything unseen.
 	if f, ok := in.(*os.File); ok && !terminal(f) {
 		return errors.New("nothing was approved: a typed answer needs a terminal; a script can run review, then issue with -reviewed CODE")
+	}
+	if f, ok := notes.(*os.File); ok && !terminal(f) {
+		return errors.New("nothing was approved: the review would not be on the screen; do not redirect the messages of this command")
+	}
+	if e := r.Print(notes, colorful(notes)); e != nil {
+		return errNotApproved
+	}
+	// A yes that was typed or pasted before the review appeared does not count.
+	if f, ok := in.(*os.File); ok {
+		const flush, input = 0x540B, 0 // TCFLSH, TCIFLUSH
+		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), flush, input); e != 0 {
+			return errNotApproved
+		}
 	}
 	if _, e := fmt.Fprint(notes, "\nType yes to approve exactly this, or anything else to stop: "); e != nil {
 		return errNotApproved

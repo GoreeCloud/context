@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.13 | Edition: 0.1.0 development | Last edited: 2026-12-23T02:49:20+00:00
+Document revision: rev.14 | Edition: 0.1.0 development | Last edited: 2026-12-23T03:19:12+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -201,9 +201,9 @@ Limits: one small model, one run for each question, and one test program. Larger
 
 `lab issue` now shows a person what an approval would cover and waits for a typed yes. `lab review` shows the same and changes nothing.
 
-- **What changed:** every new or changed file, its new lines, how many lines are gone, and changed policy settings or grants.
+- **What changed:** every new or changed file, its new lines, how many lines are gone, whether lines moved, and changed policy settings or grants.
 - **Warnings:** text in an ordinary file that looks like orders to an AI, text that poses as the system or the owner, characters that cannot be seen, and coded text. In an instruction file, orders are expected, so only forgeries and hidden text are reported.
-- **A clear yes:** anything but a typed `yes` approves nothing. A `yes` from a pipe or a file is refused. A script must pass the review code, which stands for exactly those files and that policy.
+- **A clear yes:** anything but a typed `yes` approves nothing. A `yes` from a pipe or a file is refused, and so is one typed or pasted before the review appeared. The review must be on the screen, not redirected to a file. A script must pass the review code, which stands for exactly those files and that policy.
 - **No gap:** if a file or the policy changes between the review and the approval, nothing is published.
 - **Plain output:** invisible and control characters from files are spelled out, so a file cannot hide text or control the terminal.
 
