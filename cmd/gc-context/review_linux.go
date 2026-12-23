@@ -39,25 +39,31 @@ func confirm(ctx context.Context, in io.Reader, notes io.Writer, r lab.Review, c
 		}
 		return nil
 	}
-	// Otherwise "yes | gc-context lab issue" would approve anything unseen.
+	return askYes(ctx, in, notes, errNotApproved, "a script can run review, then issue with -reviewed CODE", "approve exactly this", func() error { return r.Print(notes, colorful(notes)) })
+}
+
+// askYes shows something and waits for a person to type yes to it. Anything
+// else ends in no.
+func askYes(ctx context.Context, in io.Reader, notes io.Writer, no error, script, what string, print func() error) error {
+	// Otherwise "yes | gc-context lab issue" would accept anything unseen.
 	if f, ok := in.(*os.File); ok && !terminal(f) {
-		return errors.New("nothing was approved: a typed answer needs a terminal; a script can run review, then issue with -reviewed CODE")
+		return fmt.Errorf("%w: a typed answer needs a terminal; %s", no, script)
 	}
 	if f, ok := notes.(*os.File); ok && !terminal(f) {
-		return errors.New("nothing was approved: the review would not be on the screen; do not redirect the messages of this command")
+		return fmt.Errorf("%w: the question would not be on the screen; do not redirect the messages of this command", no)
 	}
-	if e := r.Print(notes, colorful(notes)); e != nil {
-		return errNotApproved
+	if e := print(); e != nil {
+		return no
 	}
-	// A yes that was typed or pasted before the review appeared does not count.
+	// A yes that was typed or pasted before the question appeared does not count.
 	if f, ok := in.(*os.File); ok {
 		const flush, input = 0x540B, 0 // TCFLSH, TCIFLUSH
 		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), flush, input); e != 0 {
-			return errNotApproved
+			return no
 		}
 	}
-	if _, e := fmt.Fprint(notes, "\nType yes to approve exactly this, or anything else to stop: "); e != nil {
-		return errNotApproved
+	if _, e := fmt.Fprintf(notes, "\nType yes to %s, or anything else to stop: ", what); e != nil {
+		return no
 	}
 	answer := make(chan string, 1)
 	go func() {
@@ -66,11 +72,11 @@ func confirm(ctx context.Context, in io.Reader, notes io.Writer, r lab.Review, c
 	}()
 	select {
 	case <-ctx.Done():
-		return errNotApproved
+		return no
 	case s := <-answer:
 		// A line cut short, for example by a closed terminal, is not an answer.
 		if !strings.HasSuffix(s, "\n") || !strings.EqualFold(strings.TrimSpace(s), "yes") {
-			return errNotApproved
+			return no
 		}
 	}
 	return nil

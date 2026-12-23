@@ -13,7 +13,7 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.12 | Edition: 0.1.0 planning | Last edited: 2026-12-23T02:49:20+00:00
+Document revision: rev.13 | Edition: 0.1.0 planning | Last edited: 2026-12-23T03:57:15+00:00
 
 Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
 
@@ -36,3 +36,5 @@ Separate accounts added to the lab. Next: test with a real AI program on made-up
 Real AI trial done with one small offline model. Automatic renewal now stops when a file changes. Next: warn about suspicious text before approval, then service units and packaging.
 
 Review before approval added to the lab. Next: service units and packaging, so accounts and folders are not set up by hand.
+
+Setup and removal with one command each, with automatic start and renewal, added to the lab. Next: connect GoreeCloud AI to Context with consent, a visible record and an off switch.

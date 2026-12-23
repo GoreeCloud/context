@@ -12,6 +12,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/GoreeCloud/context/internal/compiler"
 	"github.com/GoreeCloud/context/internal/localsource"
@@ -28,6 +29,9 @@ const (
 	// remembered, so the record stays small.
 	maxRemembered = 50000
 	shownLines    = 20
+	// approvalLife is how long an approval can be renewed without a new look.
+	approvalLife = 30 * 24 * 3600
+	clockSlack   = 300
 )
 
 // approval is what a person agreed to: the policy and the exact content of
@@ -35,13 +39,14 @@ const (
 type approval struct {
 	policy string
 	files  map[string]string
-	record []byte // Written when the approval is used. Empty when renewing.
+	record *approved // Written when the approval is used. Nil when renewing.
 }
 
 // approved is kept so that the next review can show what changed. It holds the
 // policy and a digest of each line, not the text.
 type approved struct {
 	Version int                     `json:"version"`
+	At      int64                   `json:"approved_at"`
 	Policy  Policy                  `json:"policy"`
 	Files   map[string]approvedFile `json:"files"`
 }
@@ -106,12 +111,7 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 		return none, errors.New("the source folder cannot be opened")
 	}
 	defer src.Close()
-	var last approved
-	raw, e := statefile.Read(h.dir, approvedName, maxApproved)
-	known := e == nil && strictjson.Decode(raw, &last) == nil && last.Version == 1
-	if !known {
-		last = approved{}
-	}
+	last, known := h.lastApproval()
 	r := Review{First: !known, Grants: p.Grants, Topics: p.RequiredTopics, approval: &approval{policy: trust.Digest(rules), files: map[string]string{}}}
 	next := approved{Version: 1, Policy: p, Files: map[string]approvedFile{}}
 	total := 0
@@ -194,9 +194,10 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 		return string(x) == string(y)
 	}
 	r.Regrant = known && (!same(last.Policy.Grants, p.Grants) || !same(last.Policy.RequiredTopics, p.RequiredTopics))
-	if r.approval.record, e = json.Marshal(next); e != nil || len(r.approval.record) > maxApproved {
+	if raw, e := json.Marshal(next); e != nil || len(raw)+32 > maxApproved {
 		return none, errors.New("the policy lists too much to review")
 	}
+	r.approval.record = &next
 	// Maps are encoded in key order, so equal content gives an equal code.
 	code, e := json.Marshal(struct {
 		Policy string            `json:"policy"`
@@ -207,6 +208,37 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 	}
 	r.Code = trust.Digest(code)
 	return r, nil
+}
+
+func (h *Home) lastApproval() (approved, bool) {
+	var a approved
+	raw, e := statefile.Read(h.dir, approvedName, maxApproved)
+	if e != nil || strictjson.Decode(raw, &a) != nil || a.Version != 1 {
+		return approved{}, false
+	}
+	return a, true
+}
+
+// RenewLast extends the approval that a person last gave, for example after a
+// restart. Like Renew it refuses if anything changed since. It also refuses
+// when the last look is too long ago.
+func (h *Home) RenewLast(ctx context.Context, keys string, p Policy, now time.Time) (Issued, error) {
+	last, known := h.lastApproval()
+	if !known {
+		return Issued{}, errors.New("there is no approval to renew; run issue")
+	}
+	if age := now.Unix() - last.At; age > approvalLife || age < -clockSlack {
+		return Issued{}, errors.New("the last approval is too old to renew; look again, then run issue")
+	}
+	rules, e := json.Marshal(last.Policy)
+	if e != nil {
+		return Issued{}, errors.New("the policy cannot be encoded")
+	}
+	was := approval{policy: trust.Digest(rules), files: map[string]string{}}
+	for id, f := range last.Files {
+		was.files[id] = f.SHA256
+	}
+	return h.issue(ctx, keys, p, now, was)
 }
 
 func splitLines(s string) []string {

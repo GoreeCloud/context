@@ -519,7 +519,9 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 	}
 	// Kept first: if publishing fails, the person still said yes to this.
 	if was.record != nil {
-		if e = statefile.Write(h.dir, approvedName, was.record, false); e != nil {
+		a := *was.record
+		a.At = n
+		if raw, e = json.Marshal(a); e != nil || statefile.Write(h.dir, approvedName, raw, false) != nil {
 			return none, errors.New("the approval cannot be recorded")
 		}
 	}

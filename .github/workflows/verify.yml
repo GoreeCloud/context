@@ -26,6 +26,8 @@ jobs:
           ./gc-context compile-resolved-fixture < examples/resolved-fixture.json
           ./gc-context lab demo
           scripts/check-accounts.sh docker
+          # The runner is thrown away afterwards, so it can stand in for a new machine.
+          sudo GC_CONTEXT_DISPOSABLE_MACHINE=yes scripts/check-install.sh here "$PWD/gc-context"
         env:
           GOPROXY: 'off'
           GOSUMDB: 'off'

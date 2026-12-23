@@ -286,3 +286,57 @@ func TestReviewAfterABlankFile(t *testing.T) {
 		t.Fatalf("%+v", f)
 	}
 }
+
+// The schedule renews what a person approved, even after a restart, but never
+// anything else and not forever.
+func TestRenewLast(t *testing.T) {
+	r := setup(t)
+	now := time.Now()
+	renew := func(p Policy, at time.Time) string {
+		if _, e := r.h.RenewLast(ctx, r.keys, p, at); e != nil {
+			return e.Error()
+		}
+		return ""
+	}
+	if e := renew(r.policy, now); !strings.Contains(e, "no approval to renew") {
+		t.Fatal(e)
+	}
+	r.issue()
+	path := filepath.Join(r.h.dir, approvedName)
+	before, e := os.ReadFile(path)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, old, _ := r.h.published()
+	if e := renew(r.policy, now.Add(time.Minute)); e != "" {
+		t.Fatal(e)
+	}
+	if _, next, e := r.h.published(); e != nil || next.Sequence <= old.Sequence {
+		t.Fatal("not renewed", e)
+	}
+	// Renewing is not a new look, so it must not restart the 30 days.
+	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
+		t.Fatal("renewing changed the approval")
+	}
+	for at, want := range map[time.Duration]string{30*24*time.Hour - time.Hour: "", 30*24*time.Hour + time.Hour: "too old", -time.Hour: "too old"} {
+		if e := renew(r.policy, now.Add(at)); want == "" && strings.Contains(e, "too old") || !strings.Contains(e, want) {
+			t.Errorf("%v: %q", at, e)
+		}
+	}
+	p := r.policy
+	p.Grants = []Grant{{Destination: "local", MaxBudget: 101, Files: []string{"rule", "note"}}}
+	if e := renew(p, now); !strings.Contains(e, "policy changed") {
+		t.Error(e)
+	}
+	r.write("note.md", "swapped")
+	if e := renew(r.policy, now); !strings.Contains(e, `"note" changed`) {
+		t.Error(e)
+	}
+	r.write("note.md", "note text")
+	if e := os.WriteFile(path, bytes.Replace(before, []byte(`"approved_at"`), []byte(`"other"`), 1), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if e := renew(r.policy, now); !strings.Contains(e, "no approval to renew") {
+		t.Error(e)
+	}
+}

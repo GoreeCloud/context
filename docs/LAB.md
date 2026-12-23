@@ -85,7 +85,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.7 | Edition: 0.1.0 development | Last edited: 2026-12-23T03:19:12+00:00
+Document revision: rev.8 | Edition: 0.1.0 development | Last edited: 2026-12-23T03:57:15+00:00
 
 ## Connecting an AI program
 
@@ -110,7 +110,7 @@ echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_contex
 
 ## Running each job under its own account
 
-This is for people who manage Linux accounts. The lab does not create any.
+This is for people who manage Linux accounts and want to choose every name and folder. For the usual setup, see "Setting it up as a service" below.
 
 You need four accounts: one each for the service, the issuer, the root and the agent. You also need two groups:
 
@@ -180,3 +180,31 @@ A script cannot type yes. It passes the code that `review` printed, and that wor
 ```
 
 Copy the code only after a person has read the review. A script that fetches the code by itself approves without anyone looking.
+
+## Setting it up as a service
+
+This makes system accounts and starts Context at every boot. Use a machine or a virtual machine that you can throw away. Look first, then set it up:
+
+```bash
+go build ./cmd/gc-context
+./gc-context lab install -plan
+sudo ./gc-context lab install
+```
+
+It prints the commands for approving files and asking. Your files go in `/var/lib/gc-context/files`, and the policy is `/etc/gc-context/policy.json`.
+
+After you approve, a schedule keeps the approval going for up to 30 days while nothing changes. If a file or the policy changes, it stops. The reason is in the log:
+
+```bash
+sudo journalctl -u gc-context-renew.service
+```
+
+To take everything away:
+
+```bash
+sudo gc-context lab remove
+```
+
+Files that you added or changed are kept, and the command lists them. Add `-delete-files` to delete them too. The keys are deleted for good. Move kept files away before you set it up again.
+
+To check all of this without touching your machine, run `scripts/check-install.sh`. It needs Podman and a computer that uses systemd.

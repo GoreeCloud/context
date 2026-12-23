@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.15 | Edition: 0.1.0 planning | Last edited: 2026-12-23T02:49:20+00:00
+Document revision: rev.16 | Edition: 0.1.0 planning | Last edited: 2026-12-23T03:57:15+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -36,3 +36,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-22: `lab issue -every` no longer approves changed files. MCP text now quotes files first and puts the rules last. Results of the first trial with a real model added to the foundation page.
 
 2026-12-22: `lab issue` shows a review and asks for a typed yes. New: `lab review`, and `issue -reviewed CODE` for scripts. Behavior change: scripts that ran `issue` without `-reviewed` now stop. No release.
+
+2026-12-22: new `lab install`, `lab remove` and `lab renew`. The record of the last approval now holds its time; a record made earlier cannot be renewed and needs a new look. No release.
