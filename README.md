@@ -1,3 +1,5 @@
+<img src="assets/app-icon.svg" alt="Context icon: a page completed by a puzzle piece" width="96" height="96">
+
 # GoreeCloud Context
 
 **Your knowledge. Every intelligence.**
@@ -10,7 +12,7 @@ See [roadmap](docs/ROADMAP.md), [planned features](docs/PLANNED%20FEATURES.md), 
 
 License: [Apache-2.0](LICENSE). Third-party components will require separate provenance and compatibility checks.
 
-Document revision: rev.8 | Edition: 0.1.0 planning | Last edited: 2026-12-22T12:12:39+00:00
+Document revision: rev.9 | Edition: 0.1.0 planning | Last edited: 2026-12-23T09:56:49+00:00
 
 Development fixture: run `go run ./cmd/gc-context compile-fixture < examples/compile-fixture.json` with Go 1.24+. Trusted synthetic input only; no live integrations. See [foundation](docs/FOUNDATION.md).
 

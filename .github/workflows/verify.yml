@@ -19,6 +19,7 @@ jobs:
           cache: false
       - run: |
           test -z "$(gofmt -l .)"
+          (cd assets && sha256sum --strict -c SHA256SUMS)
           go vet ./...
           go test -race -cover ./...
           go build ./cmd/gc-context
