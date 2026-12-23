@@ -48,13 +48,15 @@ issue() { local code; code=$(review | sed -n 's/^Review code: //p'); as gc-conte
 ask() { as gc-context-agent $G lab ask -home $B/agent -agent-key-file $B/agent-keys/agent.key; }
 # Everything that setup could change, except logs and other programs' state. The
 # account tools leave a lock file when they are killed, and clear it when they
-# are used again. The last check below makes sure that they still work.
+# are used again. The last check below makes sure that they still work. A CI
+# runner may add its own swap file meanwhile: that changes /etc/fstab and the
+# units that systemd generates from it. Setup makes neither.
 snapshot() {
   { getent passwd; getent group
     find /etc -xdev -printf '%p %y %m %U %G %s %l\n' 2>/dev/null || true
     find /usr/local/bin /var/lib -maxdepth 1 -printf '%p %y %m %U %G %l\n' 2>/dev/null || true
-    ls -A /run | grep gc-context || true; systemctl list-unit-files --no-legend || true
-  } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)(-|\.lock)? |^/etc/\.pwd\.lock |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | sort
+    ls -A /run | grep gc-context || true; systemctl list-unit-files --no-legend | grep -v -E " (generated|transient) " || true
+  } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)(-|\.lock)? |^/etc/(\.pwd\.lock|fstab) |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | sort
 }
 
 if [ "$1" = before-restart ]; then "$gc" lab install -yes >/dev/null; issue; ask >/dev/null; exit; fi
