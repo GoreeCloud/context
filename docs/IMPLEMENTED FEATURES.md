@@ -2,7 +2,7 @@
 
 No production software functionality is verified. The repository was initialized with a README and Apache-2.0 LICENSE; this documentation change establishes planning only. No server, connector, compiler, CLI, MCP endpoint, user interface, deployment or performance result is claimed. Future entries must identify exact revision, platform, test and limitations.
 
-Document revision: rev.11 | Edition: 0.1.0 planning | Last edited: 2026-12-22T18:00:58+00:00
+Document revision: rev.12 | Edition: 0.1.0 planning | Last edited: 2026-12-22T23:46:02+00:00
 
 Development branch: offline Go compiler and fixture CLI, exact required pins, workspace/project and source filtering, external allow flags, deterministic ordering and byte budget. VPS Go 1.27.5 vet/build and all fixture tests passed; compiler coverage 85.0%, CLI 78.9%. No live authorization or model tokens measured.
 
@@ -21,3 +21,5 @@ MCP `2026-07-28` over standard input and output, for the Linux lab only: one rea
 Separate key stores and unlock files for the lab's root, issuer and agent. The MCP process needs only the agent's. All still run under one account.
 
 Linux lab, with made-up data: the service, issuer, root and agent can run under separate operating system accounts, with signed documents handed to the service over its local socket. Tested in a container without a network. No accounts have been set up on any server.
+
+Automatic renewal in the lab that stops when the policy or an approved file changes. MCP answers that put approved rules after the quoted files. Tried with one small offline model; hidden commands inside approved files can still mislead it.

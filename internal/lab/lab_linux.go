@@ -379,13 +379,44 @@ type Issued struct {
 	Sequence   int64  `json:"sequence"`
 	Catalog    string `json:"catalog"`
 	ServeUntil string `json:"serve_until"`
+
+	approved *approval
+}
+
+// approval is what a person agreed to when they ran issue: the policy and the
+// exact content of every file.
+type approval struct {
+	policy string
+	files  map[string]string
 }
 
 // Issue reads the source files, classifies them by policy, and publishes a
 // signed catalog, head and source manifest together. It needs only the issuer's
 // unlock file from the keys folder.
 func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time) (Issued, error) {
+	return h.issue(ctx, keys, p, now, nil)
+}
+
+// Renew extends an approval without a person looking. It refuses if the policy
+// or any file differs from what was approved, because whoever can edit a file
+// could otherwise put words in front of the agent.
+func (h *Home) Renew(ctx context.Context, keys string, p Policy, now time.Time, last Issued) (Issued, error) {
+	if last.approved == nil {
+		return Issued{}, errors.New("there is no approval to renew; run issue")
+	}
+	return h.issue(ctx, keys, p, now, last.approved)
+}
+
+func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, was *approval) (Issued, error) {
 	var none Issued
+	rules, e := json.Marshal(p)
+	if e != nil {
+		return none, errors.New("the policy cannot be encoded")
+	}
+	is := &approval{policy: trust.Digest(rules), files: map[string]string{}}
+	if was != nil && was.policy != is.policy {
+		return none, errors.New("the policy changed since it was approved; look at it, then run issue again")
+	}
 	unlock, e := statefile.Lock(h.dir, "issue.lock")
 	if e != nil {
 		return none, errors.New("the home folder is not usable")
@@ -419,6 +450,10 @@ func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time) 
 			return none, fmt.Errorf("file %q is listed twice", f.ID)
 		}
 		refs[f.ID] = ref
+		is.files[f.ID] = m.SHA256
+		if was != nil && was.files[f.ID] != m.SHA256 {
+			return none, fmt.Errorf("file %q changed since it was approved; look at it, then run issue again", f.ID)
+		}
 		pins = append(pins, resolver.Pin{Ref: ref, Kind: f.Kind, SHA256: m.SHA256, ExternalAllowed: f.External})
 		binds = append(binds, source.Binding{Ref: ref, RelativePath: f.Path, Expected: m})
 		if f.Kind != "instruction" {
@@ -488,7 +523,7 @@ func (h *Home) Issue(ctx context.Context, keys string, p Policy, now time.Time) 
 	if e = h.publish(ctx, bundle{Catalog: catalog, Head: head, Acquisitions: []trust.Envelope{acq}}, now); e != nil {
 		return none, e
 	}
-	return Issued{Files: len(p.Files), Grants: len(p.Grants), Sequence: seq, Catalog: digest[:16], ServeUntil: time.Unix(n+ManifestLife, 0).UTC().Format(time.RFC3339)}, nil
+	return Issued{Files: len(p.Files), Grants: len(p.Grants), Sequence: seq, Catalog: digest[:16], ServeUntil: time.Unix(n+ManifestLife, 0).UTC().Format(time.RFC3339), approved: is}, nil
 }
 
 // Rotate adds a new key for a role while the old one keeps working. For the
