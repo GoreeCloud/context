@@ -9,6 +9,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/signal"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/GoreeCloud/context/internal/keystore"
 	"github.com/GoreeCloud/context/internal/lab"
+	"github.com/GoreeCloud/context/internal/setup"
 )
 
 const labUsage = `usage: gc-context lab COMMAND [options]
@@ -31,7 +33,13 @@ const labUsage = `usage: gc-context lab COMMAND [options]
   retire    revoke and delete the older keys of a role
   status    show key and catalog state
 
-For running each job under its own account:
+For a machine with systemd, as an administrator:
+
+  install   make accounts and folders, and start the service now and at boot
+  remove    stop it and take away everything that install made
+  renew     extend the last approval while nothing changed; install schedules it
+
+For running each job under its own account by hand:
 
   split     move the root, issuer or agent keys into a folder of their own
   newkey    make a new key in the issuer's or agent's folder, and a request for it
@@ -89,6 +97,15 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 			return nil, errors.New("-home is required")
 		}
 		return lab.Open(*home)
+	}
+	noHome := func() error {
+		if e := parse(); e != nil {
+			return e
+		}
+		if *home != "" {
+			return errors.New("-home is not used here; the folders are fixed")
+		}
+		return nil
 	}
 	keysFlag := func(help string) *string { return f.String("keys", "", help) }
 	agentFlag := func() *string {
@@ -179,7 +196,83 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		if e != nil {
 			return e
 		}
-		return h.Serve(ctx, time.Now, func() { fmt.Fprintln(out, "Serving on a private local socket. Press Ctrl+C to stop.") })
+		return h.Serve(ctx, time.Now, func() {
+			fmt.Fprintln(out, "Serving on a private local socket. Press Ctrl+C to stop.")
+			tellSystemd("READY=1")
+		})
+	case "renew":
+		policy := f.String("policy", "", "policy file")
+		keys := keysFlag("folder with issuer.key")
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		p, e := lab.LoadPolicy(*policy)
+		if e != nil {
+			return e
+		}
+		i, e := h.RenewLast(ctx, *keys, p, time.Now())
+		if e != nil {
+			return e
+		}
+		return show(i)
+	case "install":
+		plan := f.Bool("plan", false, "only show what would be made")
+		yes := f.Bool("yes", false, "for scripts: do not ask")
+		if e := noHome(); e != nil {
+			return e
+		}
+		if *plan {
+			_, e := io.WriteString(out, setup.Plan())
+			return e
+		}
+		m, e := setup.Real()
+		if e != nil {
+			return e
+		}
+		if !*yes {
+			if e = askYes(ctx, in, notes, errNotChanged, "a script can use -yes", "set it up", func() error { _, e := io.WriteString(notes, setup.Plan()); return e }); e != nil {
+				return e
+			}
+		}
+		if e = m.Install(ctx, time.Now()); e != nil {
+			return e
+		}
+		_, e = io.WriteString(out, setup.Next)
+		return e
+	case "remove":
+		plan := f.Bool("plan", false, "only show what would be removed")
+		yes := f.Bool("yes", false, "for scripts: do not ask")
+		all := f.Bool("delete-files", false, "also delete the files and policy that you added or changed")
+		if e := noHome(); e != nil {
+			return e
+		}
+		m, e := setup.Real()
+		if e != nil {
+			return e
+		}
+		what, e := m.PlanRemoval(*all)
+		if e != nil {
+			return e
+		}
+		if *plan {
+			_, e = io.WriteString(out, what)
+			return e
+		}
+		if !*yes {
+			if e = askYes(ctx, in, notes, errNotChanged, "a script can use -yes", "remove it", func() error { _, e := io.WriteString(notes, what); return e }); e != nil {
+				return e
+			}
+		}
+		kept, e := m.Remove(ctx, *all)
+		if e != nil {
+			return e
+		}
+		fmt.Fprintln(out, "Context is removed. Its log entries stay in the system journal until they expire.")
+		for _, p := range kept {
+			fmt.Fprintf(out, "Kept: %q\n", p)
+		}
+		return nil
 	case "ask":
 		agent := agentFlag()
 		destination := f.String("destination", "local", "where the answer will be used")
@@ -275,4 +368,20 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		return show(s)
 	}
 	return errors.New(labUsage)
+}
+
+var errNotChanged = errors.New("nothing was changed")
+
+// tellSystemd reports that the service is ready, if systemd started it.
+func tellSystemd(state string) {
+	path := os.Getenv("NOTIFY_SOCKET")
+	if path == "" {
+		return
+	}
+	c, e := net.DialUnix("unixgram", nil, &net.UnixAddr{Name: path, Net: "unixgram"})
+	if e != nil {
+		return
+	}
+	defer c.Close()
+	_, _ = c.Write([]byte(state))
 }

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -208,4 +209,46 @@ func TestIssueEveryStopsAtAChange(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("still renewing")
 	}
+}
+
+func TestInstallAndRemoveNeedAnAdministrator(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("run as an ordinary user")
+	}
+	var out bytes.Buffer
+	call := func(args ...string) error {
+		out.Reset()
+		return labCommand(args, strings.NewReader("yes\n"), &out, io.Discard)
+	}
+	if e := call("install", "-plan"); e != nil || !strings.Contains(out.String(), "gc-context-issuer") {
+		t.Fatal(e, out.String())
+	}
+	for _, bad := range [][]string{{"install"}, {"install", "-yes"}, {"remove"}, {"remove", "-yes"}, {"remove", "-plan"}} {
+		if e := call(bad...); e == nil || !strings.Contains(e.Error(), "administrator") {
+			t.Errorf("%v: %v", bad, e)
+		}
+	}
+	for _, bad := range [][]string{{"install", "-plan", "-home", "x"}, {"install", "-plan", "extra"}, {"remove", "-home", "x"}} {
+		if e := call(bad...); e == nil || strings.Contains(e.Error(), "administrator") {
+			t.Errorf("%v: %v", bad, e)
+		}
+	}
+}
+
+func TestReadyMessage(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "n")
+	l, e := net.ListenUnixgram("unixgram", &net.UnixAddr{Name: path, Net: "unixgram"})
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer l.Close()
+	t.Setenv("NOTIFY_SOCKET", path)
+	tellSystemd("READY=1")
+	b := make([]byte, 32)
+	_ = l.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if n, e := l.Read(b); e != nil || string(b[:n]) != "READY=1" {
+		t.Fatal(string(b[:n]), e)
+	}
+	t.Setenv("NOTIFY_SOCKET", "")
+	tellSystemd("READY=1")
 }
