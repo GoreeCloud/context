@@ -97,7 +97,7 @@ func (r *rig) serve(clock func() time.Time) {
 	})
 }
 func (r *rig) ask() error {
-	_, e := r.h.Ask(ctx, r.agent, "local", 100, time.Now())
+	_, e := r.h.Ask(ctx, r.agent, "local", "", 100, time.Now())
 	return e
 }
 
@@ -316,7 +316,7 @@ func TestServiceNeedsNoPrivateKeys(t *testing.T) {
 	r := setup(t)
 	r.issue()
 	r.serve(time.Now)
-	env, e := r.h.sign(ctx, r.agent, "local", "linux", 100, time.Now())
+	env, e := r.h.sign(ctx, r.agent, "local", "linux", "", 100, time.Now())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -378,7 +378,7 @@ func TestPublishedCatalogExpires(t *testing.T) {
 	mu.Lock()
 	skew = (ManifestLife + 1) * time.Second
 	mu.Unlock()
-	if _, e := r.h.Ask(ctx, r.agent, "local", 100, clock()); !errors.Is(e, ErrRefused) {
+	if _, e := r.h.Ask(ctx, r.agent, "local", "", 100, clock()); !errors.Is(e, ErrRefused) {
 		t.Fatal("expired catalog served", e)
 	}
 	if s, e := r.h.Status(clock()); e != nil || s.Servable {

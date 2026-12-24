@@ -142,7 +142,13 @@ func TestLabSplitCommands(t *testing.T) {
 		must("issue", "-home", p("issuer"), "-keys", p("keys"), "-policy", "../../examples/lab/policy.json")
 	}
 	issue()
-	must("ask", "-home", p("agent"), "-agent-key-file", p("keys/agent.key"))
+	whole := must("ask", "-home", p("agent"), "-agent-key-file", p("keys/agent.key"))
+	if out := must("ask", "-home", p("agent"), "-agent-key-file", p("keys/agent.key"), "-question", "Who won the chess championship?"); !strings.Contains(out, `"no_match"`) || !strings.Contains(out, `"required": true`) || strings.Contains(whole, `"no_match"`) {
+		t.Fatal(whole, out)
+	}
+	if _, e := call("ask", "-home", p("agent"), "-agent-key-file", p("keys/agent.key"), "-question", "a\x1b[2J"); e == nil || !strings.Contains(e.Error(), "-question must be ordinary text") {
+		t.Fatal(e)
+	}
 	request := must("newkey", "-home", p("issuer"), "-keys", p("keys"), "-role", "catalog")
 	if e = os.WriteFile(p("request.json"), []byte(request), 0600); e != nil {
 		t.Fatal(e)

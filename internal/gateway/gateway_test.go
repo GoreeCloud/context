@@ -484,3 +484,39 @@ func TestOpenCloudEndToEnd(t *testing.T) {
 		t.Fatalf("%v", requests)
 	}
 }
+
+// A question is searched only in what the request may read anyway.
+func TestQuestionStaysInsideTheGrant(t *testing.T) {
+	w := setup(t)
+	w.req.Request.Question = "secret private checkpoint"
+	p, e := w.sign(nil).run()
+	if e != nil || len(p.Entries) != 2 || p.Entries[0].ID != "rule" || p.Entries[1].ID != "state" || p.NoMatch != 0 {
+		t.Fatalf("%+v %v", p, e)
+	}
+	w = setup(t)
+	w.req.Request.Question = "secret"
+	if p, e = w.sign(nil).run(); e != nil || len(p.Entries) != 1 || p.NoMatch != 1 {
+		t.Fatalf("an ungranted record changed the answer: %+v %v", p, e)
+	}
+	for _, path := range w.docs.reads {
+		if path != "Projects/Example/rule.md" {
+			t.Errorf("read %s", path)
+		}
+	}
+	// The question is part of what the agent signs.
+	w = setup(t)
+	w.req.Request.Question = "checkpoint"
+	s := w.sign(nil)
+	s.req.Payload = []byte(strings.Replace(string(s.req.Payload), `"question":"checkpoint"`, `"question":"something"`, 1))
+	if !strings.Contains(string(s.req.Payload), "something") {
+		t.Fatal("the test changed nothing")
+	}
+	if _, e = s.run(); e != ErrDenied {
+		t.Fatal("a changed question was accepted")
+	}
+	w = setup(t)
+	w.req.Request.Question = "a\x00b"
+	if _, e = w.sign(nil).run(); e != ErrDenied || len(w.docs.reads)+len(w.repo.reads) != 0 {
+		t.Fatal("a damaged question was accepted, or files were read for it")
+	}
+}

@@ -73,9 +73,9 @@ func do(j job) (o outcome) {
 	case "issue":
 		_, e = unseen(ctx, h, j.Keys, demoPolicy(), time.Now())
 	case "ask":
-		o.Package, e = h.Ask(ctx, agent, j.Destination, j.Budget, time.Now())
+		o.Package, e = h.Ask(ctx, agent, j.Destination, "", j.Budget, time.Now())
 	case "sign":
-		o.Env, e = h.sign(ctx, agent, j.Destination, j.Platform, j.Budget, time.Now())
+		o.Env, e = h.sign(ctx, agent, j.Destination, j.Platform, "", j.Budget, time.Now())
 	case "send":
 		o.Package, e = h.send(ctx, j.Env)
 	case "rotate":

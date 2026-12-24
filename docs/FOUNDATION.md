@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.17 | Edition: 0.1.0 development | Last edited: 2026-12-23T09:56:49+00:00
+Document revision: rev.18 | Edition: 0.1.0 development | Last edited: 2026-12-24T02:07:08+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -248,3 +248,33 @@ Limits:
 - Any caller can keep the service busy, and its answers are not signed.
 - GoreeCloud Containers has nothing to install yet, so systemd runs the service directly.
 - The [official icon](../assets/README.md) exists. Only the README shows it, because Context has no app or site yet.
+
+## Search (Linux lab)
+
+A request may carry a question. Context then returns the parts of the permitted files that match it, not whole files in alphabetical order. Files that together are far larger than one answer can now be used.
+
+- **The question only narrows.** The grant is checked first, and only permitted files are read and searched. A question cannot reach, name or count anything else. It is part of what the agent signs.
+- **Rules are never searched or cut.** Required instructions come first and whole, or the request is refused.
+- **Exact pieces.** Each part is an unchanged piece of one approved file, with its line numbers. Nothing is rewritten or summed up.
+- **How it ranks:** files are cut at headings and paragraphs into parts of about 700 bytes. The parts are ranked with BM25, a standard word-matching formula. Words in the file name or the heading above a part count half. At most 12 parts are returned, and at most 4 from one file.
+- **Saying no:** when nothing matches, the answer says so and tells the AI not to guess.
+- **Nothing is kept.** There is no index, no log of questions, no model and no new dependency.
+
+The code is `internal/search`. Without a question, the answer is the same as before.
+
+Evidence, with 12 made-up household files and questions written for this test:
+
+| Questions | Answer was in the parts returned |
+| --- | --- |
+| 30 that share words with the files | 30 |
+| 15 that avoid the words of the files on purpose | 3 |
+
+Both tests run in CI, with bars slightly below these results. The same person wrote the files and the questions, so expect lower results on real files. Searching 4 MiB of text took about 0.3 seconds on one server; a request can read at most 1 MiB.
+
+Limits:
+
+- It matches words, not meanings. "Dog" does not find "Biscuit is a spaniel".
+- It removes a few English word endings only. Other languages match on exact words, and languages written without spaces match poorly.
+- A file that repeats many words can push others down. The limit of 4 parts for each file softens this.
+- A part can miss context that stands elsewhere in its file.
+- Search does not make text safe. A planted order in a matching part still reaches the AI, marked as a quote.
