@@ -6,13 +6,17 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"github.com/GoreeCloud/context/internal/search"
 )
 
 const (
 	MaxRecords      = 1024
 	MaxContentBytes = 65536
 	MaxBudget       = 262144
+	MaxQuestion     = 2048
 )
 
 var (
@@ -45,6 +49,10 @@ type Policy struct {
 	Required       []Ref    `json:"required"`
 	External       bool     `json:"external"`
 	ContentBudget  int      `json:"content_budget"`
+	// Question, when set, selects the parts of optional records that match it.
+	// It only narrows the result. It never adds a record and never cuts a
+	// required one.
+	Question string `json:"question,omitempty"`
 }
 
 type Entry struct {
@@ -52,12 +60,31 @@ type Entry struct {
 	Kind     string `json:"kind"`
 	Content  string `json:"content"`
 	Required bool   `json:"required"`
+	// Lines is set when Content is only a part of the record.
+	Lines *Lines `json:"lines,omitempty"`
+}
+
+// Lines says which lines of a record were taken, counted from 1.
+type Lines struct {
+	First int `json:"first"`
+	Last  int `json:"last"`
+	Of    int `json:"of"`
 }
 
 type Package struct {
-	Entries          []Entry `json:"entries"`
-	ContentBytes     int     `json:"content_bytes"`
-	OmittedForBudget int     `json:"omitted_for_budget"`
+	Entries      []Entry `json:"entries"`
+	ContentBytes int     `json:"content_bytes"`
+	// OmittedForBudget counts what did not fit: records, or with a question,
+	// matching parts of records.
+	OmittedForBudget int `json:"omitted_for_budget"`
+	// NoMatch counts permitted optional records that share no word with the
+	// question, or too few.
+	NoMatch int `json:"no_match,omitempty"`
+}
+
+// ValidQuestion accepts ordinary text of a limited size. Empty means no question.
+func ValidQuestion(s string) bool {
+	return len(s) <= MaxQuestion && utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return r != '\n' && r != '\t' && unicode.IsControl(r) })
 }
 
 func identifier(s string) bool {
@@ -76,7 +103,7 @@ func validRef(r Ref) bool { return identifier(r.Source) && identifier(r.ID) && i
 
 func Compile(p Policy, records []Record) (Package, error) {
 	empty := Package{}
-	if !identifier(p.Workspace) || !identifier(p.Project) || p.ContentBudget < 1 || p.ContentBudget > MaxBudget || len(records) > MaxRecords || len(p.Required) > MaxRecords || len(p.AllowedSources) > MaxRecords {
+	if !identifier(p.Workspace) || !identifier(p.Project) || p.ContentBudget < 1 || p.ContentBudget > MaxBudget || len(records) > MaxRecords || len(p.Required) > MaxRecords || len(p.AllowedSources) > MaxRecords || !ValidQuestion(p.Question) {
 		return empty, ErrInvalid
 	}
 	allowed := map[string]bool{}
@@ -142,7 +169,12 @@ func Compile(p Policy, records []Record) (Package, error) {
 		return a.Revision < b.Revision
 	})
 	out := Package{Entries: []Entry{}}
-	for _, r := range ordered {
+	for i, r := range ordered {
+		if p.Question != "" && !required[r.Ref] {
+			// Required records come first, so they are complete by now.
+			addMatching(&out, p, ordered[i:])
+			break
+		}
 		n := len(r.Content)
 		if n > p.ContentBudget-out.ContentBytes {
 			if required[r.Ref] {
@@ -155,4 +187,40 @@ func Compile(p Policy, records []Record) (Package, error) {
 		out.ContentBytes += n
 	}
 	return out, nil
+}
+
+// addMatching adds the parts of eligible optional records that fit the question.
+// The best parts get the space first. Then each record's parts are put in their
+// own order, with the best record first.
+func addMatching(out *Package, p Policy, records []Record) {
+	texts := make([]search.Text, len(records))
+	for i, r := range records {
+		texts[i] = search.Text{Name: r.ID, Content: r.Content}
+	}
+	matched := map[int]bool{}
+	taken := map[int][]search.Passage{}
+	var order []int
+	for _, f := range search.Find(p.Question, texts) {
+		matched[f.Text] = true
+		if len(f.Content) > p.ContentBudget-out.ContentBytes {
+			out.OmittedForBudget++
+			continue
+		}
+		if len(taken[f.Text]) == 0 {
+			order = append(order, f.Text)
+		}
+		taken[f.Text] = append(taken[f.Text], f)
+		out.ContentBytes += len(f.Content)
+	}
+	for _, i := range order {
+		sort.Slice(taken[i], func(a, b int) bool { return taken[i][a].Start < taken[i][b].Start })
+		for _, f := range taken[i] {
+			e := Entry{Ref: records[i].Ref, Kind: records[i].Kind, Content: f.Content}
+			if !f.Whole {
+				e.Lines = &Lines{First: f.First, Last: f.Last, Of: f.Of}
+			}
+			out.Entries = append(out.Entries, e)
+		}
+	}
+	out.NoMatch = len(records) - len(matched)
 }

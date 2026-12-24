@@ -310,7 +310,7 @@ func (h *Home) agentKey(ctx context.Context, file string) (ed25519.PrivateKey, e
 }
 
 // sign builds one fresh request as the lab's agent.
-func (h *Home) sign(ctx context.Context, agentFile, destination, platform string, budget int, now time.Time) (trust.Envelope, error) {
+func (h *Home) sign(ctx context.Context, agentFile, destination, platform, question string, budget int, now time.Time) (trust.Envelope, error) {
 	var none trust.Envelope
 	key, e := h.agentKey(ctx, agentFile)
 	if e != nil {
@@ -325,7 +325,7 @@ func (h *Home) sign(ctx context.Context, agentFile, destination, platform string
 		return none, errors.New("no random source")
 	}
 	n := now.Unix()
-	raw, e := json.Marshal(trust.RequestPayload{Audience: audience, CatalogDigest: cur.Digest, Nonce: hex.EncodeToString(nonce), IssuedAt: n, ExpiresAt: n + 60, Request: resolver.Request{Principal: h.cfg.Principal, Destination: destination, Workspace: h.cfg.Workspace, Project: h.cfg.Project, Platform: platform, Budget: budget}})
+	raw, e := json.Marshal(trust.RequestPayload{Audience: audience, CatalogDigest: cur.Digest, Nonce: hex.EncodeToString(nonce), IssuedAt: n, ExpiresAt: n + 60, Request: resolver.Request{Principal: h.cfg.Principal, Destination: destination, Workspace: h.cfg.Workspace, Project: h.cfg.Project, Platform: platform, Budget: budget, Question: question}})
 	if e != nil {
 		return none, errors.New("the request cannot be encoded")
 	}
@@ -348,9 +348,10 @@ func (h *Home) send(ctx context.Context, env trust.Envelope) (compiler.Package, 
 	return p, nil
 }
 
-// Ask signs a request as the lab's agent and returns the service's answer.
-func (h *Home) Ask(ctx context.Context, agentFile, destination string, budget int, now time.Time) (compiler.Package, error) {
-	env, e := h.sign(ctx, agentFile, destination, h.cfg.Platform, budget, now)
+// Ask signs a request as the lab's agent and returns the service's answer. With
+// a question, only the matching parts of the files come back. Rules stay whole.
+func (h *Home) Ask(ctx context.Context, agentFile, destination, question string, budget int, now time.Time) (compiler.Package, error) {
+	env, e := h.sign(ctx, agentFile, destination, h.cfg.Platform, question, budget, now)
 	if e != nil {
 		return compiler.Package{}, e
 	}

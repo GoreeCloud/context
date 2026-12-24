@@ -1,0 +1,70 @@
+package search
+
+// Made-up files and questions. No real person, place or device.
+var corpus = []Text{
+	{"cedar-lake", "# Cedar Lake trip\n\nDates: 14 to 16 August. We leave on Friday after lunch and come home on Sunday evening.\n\n## Packing\n\nTwo tents, the blue lantern, rain coats and four sleeping bags. The small stove is broken, so borrow the one from Aunt Mira.\n\n## Food\n\nPasta on Friday, pancakes on Saturday morning, soup on Saturday night. Theo does not eat nuts.\n\n## Money\n\nThe camp site costs 84 a night and is already paid. Boat rental is extra, about 30 an hour.\n"},
+	{"house", "# House notes\n\n## Heating\n\nThe boiler is a Norrvik 24. It is serviced every October by Lind Plumbing. If the pressure falls below one bar, open the grey valve under it until the needle is back in the green.\n\n## Electricity\n\nThe fuse box is behind the coats in the hall. Fuse 7 is the kitchen, fuse 9 is the laundry room.\n\n## Water\n\nThe main tap is in the cellar, left of the freezer. Turn it clockwise to close it. Do this before any long holiday.\n\n## Roof\n\nTwo tiles were replaced in 2024 after the storm. The next inspection is due in 2027.\n"},
+	{"car", "# Car\n\nThe family car is a green Solano estate. Winter tyres go on in the first week of November and come off after Easter.\n\nThe yearly check is due in March. Book it at Falk Motors at least three weeks ahead.\n\nTyre pressure: 2.3 in front and 2.5 at the back when fully loaded.\n"},
+	{"school", "# School\n\nTheo is in class 4B with Ms Arden. Ines is in class 7A with Mr Okoro.\n\nSwimming is every Tuesday. Bring a towel and a cap. Without a cap they may not go into the pool.\n\nParent evening: 12 November at 18:30 in the main hall.\n\nThe school is closed from 21 December to 6 January.\n"},
+	{"health", "# Health\n\nTheo is allergic to hazelnuts and walnuts. His emergency pen is in the red pouch by the front door, with a second one in his school bag.\n\nInes wears glasses for reading. Her next eye test is in May.\n\nThe dentist is Dr Salonen. Everyone goes in April and in October.\n"},
+	{"pets", "# Pets\n\nBiscuit is a brown spaniel, born in 2021. He eats 180 grams of dry food twice a day and must not have grapes or chocolate.\n\nThe vet is on Mill Street. Biscuit gets his booster every June.\n\nWhen we travel, Mrs Petrov next door looks after him. She has a key.\n"},
+	{"garden", "# Garden\n\nPrune the apple tree in February. Pick the plums at the end of August.\n\nTomatoes go outside after the middle of May. Water them in the evening, never at noon.\n\nThe mower takes unleaded petrol and is stored in the shed. The shed key hangs behind the kitchen door.\n"},
+	{"birthdays", "# Birthdays\n\nTheo: 9 March. Ines: 2 July. Grandma Ottilie: 30 September. Aunt Mira: 17 January.\n\nGrandma likes crosswords and gardening gloves. Aunt Mira collects old postcards.\n"},
+	{"recipes", "# Recipes\n\n## Sunday pancakes\n\nThree eggs, 250 grams of flour, half a litre of milk and a pinch of salt. Rest the batter for twenty minutes.\n\n## Lentil soup\n\nFry one onion and two carrots. Add 300 grams of red lentils and a litre and a half of stock. Simmer for 25 minutes.\n\n## Birthday cake\n\nCream 200 grams of butter with the sugar. Bake at 175 degrees for forty minutes.\n"},
+	{"network", "# Home network\n\nThe router is on top of the bookcase in the study. Turn it off for thirty seconds when the internet stops working.\n\nVisitors use the network called Larkspur-Guest. Ask Dana for its password.\n\nThe printer has a fixed address and only works from the home network.\n"},
+	{"rubbish", "# Rubbish\n\nPaper is collected on the first Monday of the month. Glass goes to the container behind the supermarket. Food waste is collected every Thursday, so put the brown bin out on Wednesday night.\n"},
+	{"insurance", "# Insurance\n\nHome insurance is with Havn. The policy ends on 31 May and renews by itself unless we cancel two months before.\n\nThe bicycles are covered up to 1200 each, but only when they were locked.\n"},
+}
+
+type question struct{ ask, answer string }
+
+var questions = []question{
+	{"When is our trip to Cedar Lake?", "14 to 16 August"},
+	{"What should we pack for the lake?", "sleeping bags"},
+	{"Who can lend us a stove?", "Aunt Mira"},
+	{"How much does the camp site cost?", "84 a night"},
+	{"What is for dinner on Saturday at the camp?", "soup on Saturday night"},
+	{"The boiler pressure is low, what do I do?", "grey valve"},
+	{"Which fuse is for the kitchen?", "Fuse 7"},
+	{"Where do I turn off the water?", "in the cellar"},
+	{"When should the roof be inspected again?", "2027"},
+	{"When do the winter tyres go on?", "first week of November"},
+	{"What pressure should the tyres have?", "2.3 in front"},
+	{"Where do we book the car check?", "Falk Motors"},
+	{"Who is Theo's teacher?", "Ms Arden"},
+	{"What do the kids need for swimming?", "a cap"},
+	{"When is the parent evening?", "12 November"},
+	{"When does school start again after Christmas?", "6 January"},
+	{"What is Theo allergic to?", "hazelnuts"},
+	{"Where is the emergency pen?", "red pouch"},
+	{"When does Ines get her eyes tested?", "May"},
+	{"How much food does the dog get?", "180 grams"},
+	{"What must Biscuit not eat?", "grapes"},
+	{"Who feeds Biscuit when we are away?", "Mrs Petrov"},
+	{"When do we prune the apple tree?", "February"},
+	{"Where is the key to the shed?", "behind the kitchen door"},
+	{"When is Grandma's birthday?", "30 September"},
+	{"How long does the pancake batter rest?", "twenty minutes"},
+	{"How hot should the oven be for the birthday cake?", "175 degrees"},
+	{"The internet is down. What can I try?", "thirty seconds"},
+	{"Which bin goes out on Wednesday?", "brown bin"},
+	{"When can we cancel the home insurance?", "two months before"},
+}
+
+var otherWords = []question{
+	{"Which nights are we away camping this summer?", "14 to 16 August"},
+	{"What can our son not have at lunch?", "hazelnuts"},
+	{"How do I restart the wifi?", "thirty seconds"},
+	{"When are the children off over the holidays?", "6 January"},
+	{"It is freezing indoors. What should I check?", "grey valve"},
+	{"There is a leak. How do I stop the flow?", "in the cellar"},
+	{"The lights went out in one room. Where do I look?", "behind the coats"},
+	{"What would my nan enjoy as a present?", "gardening gloves"},
+	{"Who takes care of the dog during a vacation?", "Mrs Petrov"},
+	{"Which day do the bin men take leftovers?", "Thursday"},
+	{"What does the lawn machine run on?", "unleaded petrol"},
+	{"When should we see someone about our teeth?", "April"},
+	{"How do I make crepes?", "Three eggs"},
+	{"What if somebody steals my bike?", "1200"},
+	{"Which class is our daughter in?", "7A"},
+}

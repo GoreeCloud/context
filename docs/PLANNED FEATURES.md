@@ -8,7 +8,7 @@ P2: Context Passport, historical revision inspection, relationship graph, verifi
 
 All features remain planned; acceptance requires source ACL enforcement, provenance, explicit partial failures, correct task outcomes, user control and tested portability.
 
-Document revision: rev.13 | Edition: 0.1.0 planning | Last edited: 2026-12-23T03:57:15+00:00
+Document revision: rev.14 | Edition: 0.1.0 planning | Last edited: 2026-12-24T02:07:08+00:00
 
 Initial offline compiler fixture exists on development branch; production resolver, trusted adapters, relevance ranking, token budget, conflict resolution and authentication remain planned.
 
@@ -31,3 +31,5 @@ Separate accounts exist for lab use. Account setup, service units, per-account l
 Review before approval exists in the lab. A review screen outside the terminal, and warnings in other languages, remain planned.
 
 Lab setup and removal exist for Linux with systemd. Upgrades that keep the keys, limits for each account, signed answers and running in GoreeCloud Containers remain planned.
+
+Word search exists in the lab. Search by meaning, more languages, search across several sources and a stored index for large collections remain planned.

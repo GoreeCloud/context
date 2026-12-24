@@ -32,6 +32,20 @@ The answer contains the mandatory rule and the status file. The preference is le
 
 An approval lasts five minutes. Run `issue` again to renew it, or add `-every 2m` to keep renewing while nothing changes.
 
+## Asking a question
+
+Without a question, `ask` returns whole files until the size limit is reached. With one, it returns only the parts that match:
+
+```bash
+./gc-context lab ask -home ~/ctxlab -agent-key-file ~/ctxlab-keys/agent.key -question "What is the status?"
+```
+
+- The rules always come whole, whatever you ask.
+- `lines` shows which lines of a file a part came from. A file without `lines` is complete.
+- `no_match` counts the files in which nothing matched well enough.
+
+The search finds words, not meanings. "Where is the tap?" finds a file that says "tap", but not one that says only "valve". Ask again with other words if nothing is found.
+
 ## The key files
 
 `init` makes three files. Each one unlocks only its own keys.
@@ -85,7 +99,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.9 | Edition: 0.1.0 development | Last edited: 2026-12-23T04:41:09+00:00
+Document revision: rev.10 | Edition: 0.1.0 development | Last edited: 2026-12-24T02:07:08+00:00
 
 ## Connecting an AI program
 
@@ -105,7 +119,7 @@ Context cannot tell where a model really runs. If you choose `local` for a cloud
 To check it without an AI program, send one request yourself:
 
 ```bash
-echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | ./gc-context lab mcp -home ~/ctxlab -agent-key-file ~/ctxlab-keys/agent.key
+echo '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"get_context","arguments":{"question":"What is the status?"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}' | ./gc-context lab mcp -home ~/ctxlab -agent-key-file ~/ctxlab-keys/agent.key
 ```
 
 ## Running each job under its own account

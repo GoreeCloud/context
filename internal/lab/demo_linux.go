@@ -199,10 +199,10 @@ func (t together) issue() error {
 	return t.approve(t.keys)
 }
 func (t together) ask(destination string, budget int) (compiler.Package, error) {
-	return t.h.Ask(t.ctx, t.agent(), destination, budget, time.Now())
+	return t.h.Ask(t.ctx, t.agent(), destination, "", budget, time.Now())
 }
 func (t together) sign(destination, platform string) (trust.Envelope, error) {
-	return t.h.sign(t.ctx, t.agent(), destination, platform, 4096, time.Now())
+	return t.h.sign(t.ctx, t.agent(), destination, platform, "", 4096, time.Now())
 }
 func (t together) send(env trust.Envelope) (compiler.Package, error) { return t.h.send(t.ctx, env) }
 func (t together) rotate(r keystore.Role) error {
@@ -240,7 +240,7 @@ func (t together) separation(passed func(string)) error {
 	if e != nil {
 		return errors.New("the temporary folder is not usable")
 	}
-	if _, e = t.h.Ask(t.ctx, agentDuty.file(only), "local", 4096, time.Now()); e != nil {
+	if _, e = t.h.Ask(t.ctx, agentDuty.file(only), "local", "", 4096, time.Now()); e != nil {
 		return errors.New("demo check failed: agent key alone")
 	}
 	issueErr := t.approve(only)
@@ -255,7 +255,7 @@ func (t together) separation(passed func(string)) error {
 	if e = t.approve(only); e != nil {
 		return errors.New("demo check failed: issuer key alone")
 	}
-	_, askErr := t.h.Ask(t.ctx, agentDuty.file(only), "local", 4096, time.Now())
+	_, askErr := t.h.Ask(t.ctx, agentDuty.file(only), "local", "", 4096, time.Now())
 	_, rotateErr = t.h.Rotate(only, keystore.Catalog, time.Now())
 	if askErr == nil || rotateErr == nil {
 		return errors.New("demo check failed: the issuer's key file opened other keys")

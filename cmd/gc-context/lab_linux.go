@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/GoreeCloud/context/internal/compiler"
 	"github.com/GoreeCloud/context/internal/keystore"
 	"github.com/GoreeCloud/context/internal/lab"
 	"github.com/GoreeCloud/context/internal/setup"
@@ -277,11 +278,15 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		agent := agentFlag()
 		destination := f.String("destination", "local", "where the answer will be used")
 		budget := f.Int("budget", 4096, "largest answer in bytes of content")
+		question := f.String("question", "", "find the parts of the files that match this; leave out for whole files")
 		h, e := open()
 		if e != nil {
 			return e
 		}
-		p, e := h.Ask(ctx, *agent, *destination, *budget, time.Now())
+		if !compiler.ValidQuestion(*question) {
+			return fmt.Errorf("-question must be ordinary text of at most %d bytes", compiler.MaxQuestion)
+		}
+		p, e := h.Ask(ctx, *agent, *destination, *question, *budget, time.Now())
 		if e != nil {
 			return e
 		}

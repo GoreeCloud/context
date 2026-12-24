@@ -55,6 +55,8 @@ type Request struct {
 	Project     string `json:"project"`
 	Platform    string `json:"platform,omitempty"`
 	Budget      int    `json:"budget"`
+	// Question narrows optional records to the parts that match it.
+	Question string `json:"question,omitempty"`
 }
 type Snapshot struct {
 	compiler.Ref
@@ -181,7 +183,7 @@ func authorize(c Catalog, q Request, now time.Time) (decision, error) {
 		grants[k] = g
 	}
 	g, ok := grants[[2]string{q.Principal, q.Destination}]
-	if !ok || q.Workspace != c.Workspace || q.Project != c.Project || q.Platform != c.Platform || q.Budget < 1 || q.Budget > g.MaxBudget || now.Unix() >= g.ValidUntil {
+	if !ok || q.Workspace != c.Workspace || q.Project != c.Project || q.Platform != c.Platform || q.Budget < 1 || q.Budget > g.MaxBudget || !compiler.ValidQuestion(q.Question) || now.Unix() >= g.ValidUntil {
 		return empty, ErrDenied
 	}
 	allowed := map[compiler.Ref]bool{}
@@ -227,7 +229,7 @@ func compile(c Catalog, q Request, snapshots []Snapshot, now time.Time, complete
 	if complete && len(seen) != len(d.allowed) {
 		return empty, ErrDenied
 	}
-	policy := compiler.Policy{Workspace: c.Workspace, Project: c.Project, Required: c.Required, External: d.grant.External, ContentBudget: q.Budget}
+	policy := compiler.Policy{Workspace: c.Workspace, Project: c.Project, Required: c.Required, External: d.grant.External, ContentBudget: q.Budget, Question: q.Question}
 	sources := map[string]bool{}
 	for r := range d.allowed {
 		sources[r.Source] = true
