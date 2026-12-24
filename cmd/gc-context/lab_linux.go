@@ -37,6 +37,7 @@ const labUsage = `usage: gc-context lab COMMAND [options]
 For a machine with systemd, as an administrator:
 
   install   make accounts and folders, and start the service now and at boot
+  update    replace the installed program with this one, keeping keys and files
   remove    stop it and take away everything that install made
   renew     extend the last approval while nothing changed; install schedules it
 
@@ -240,6 +241,42 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 			return e
 		}
 		_, e = io.WriteString(out, setup.Next)
+		return e
+	case "update":
+		plan := f.Bool("plan", false, "only show what would change")
+		yes := f.Bool("yes", false, "for scripts: do not ask")
+		back := f.Bool("back", false, "put the version from before the last update in place again")
+		if e := noHome(); e != nil {
+			return e
+		}
+		m, e := setup.Real()
+		if e != nil {
+			return e
+		}
+		describe, do, question := m.PlanUpdate, m.Update, "update it"
+		if *back {
+			describe, do, question = m.PlanBack, m.Back, "go back"
+		}
+		what, e := describe()
+		if e != nil {
+			return e
+		}
+		if *plan {
+			_, e = io.WriteString(out, what)
+			return e
+		}
+		if !*yes {
+			if e = askYes(ctx, in, notes, errNotChanged, "a script can use -yes", question, func() error { _, e := io.WriteString(notes, what); return e }); e != nil {
+				return e
+			}
+		} else if _, e = io.WriteString(notes, what); e != nil { // It may hold warnings.
+			return e
+		}
+		result, e := do(ctx)
+		if e != nil {
+			return e
+		}
+		_, e = io.WriteString(out, result)
 		return e
 	case "remove":
 		plan := f.Bool("plan", false, "only show what would be removed")

@@ -26,6 +26,10 @@ type fake struct {
 	failAt   int
 	failOn   string
 	commands []string
+	program  string
+	stopped  map[string]bool
+	starts   map[string]int // Since the last reset, as systemd counts them.
+	failWhen func(command string) bool
 }
 
 var errFake = errors.New("made-up failure")
@@ -38,7 +42,7 @@ func newFake(t *testing.T) *fake {
 			t.Fatal(e)
 		}
 	}
-	f := &fake{t: t, users: map[string]int{}, groups: map[string]int{}, failAt: -1}
+	f := &fake{t: t, users: map[string]int{}, groups: map[string]int{}, failAt: -1, program: "program", stopped: map[string]bool{}, starts: map[string]int{}}
 	next := 900
 	f.Machine = &Machine{root: root,
 		run: func(ctx context.Context, name string, args ...string) error {
@@ -50,8 +54,25 @@ func newFake(t *testing.T) *fake {
 			if e := f.step(name); e != nil {
 				return e
 			}
+			if f.failWhen != nil && f.failWhen(name+" "+strings.Join(args, " ")) {
+				return errFake
+			}
+			if name == "systemctl" && args[0] == "is-active" && f.stopped[last] {
+				return errors.New("inactive")
+			}
 			next++
 			switch name {
+			case "systemctl":
+				switch args[0] {
+				case "restart":
+					if f.starts[last]++; f.starts[last] > 3 {
+						f.stopped[last] = true
+						return errors.New("start request repeated too quickly")
+					}
+					delete(f.stopped, last)
+				case "reset-failed":
+					delete(f.starts, last)
+				}
 			case "groupadd":
 				f.groups[last] = next
 			case "useradd":
@@ -73,8 +94,20 @@ func newFake(t *testing.T) *fake {
 			return n, ok
 		},
 		busy: func([]int) string { return "" },
-		self: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader("program")), f.step("self") },
-		ping: func() error { return f.step("ping") },
+		self: func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(f.program)), f.step("self") },
+		ping: func() error {
+			if f.stopped[mainUnit] {
+				return errors.New("no answer")
+			}
+			return f.step("ping")
+		},
+		pause: func() {},
+		before: func(p string) error {
+			if p == previous && f.exists(oldRecord) {
+				t.Error("the copy would look complete while it is deleted")
+			}
+			return f.step("change")
+		},
 		init: func(m *Machine, now time.Time) error {
 			if e := f.step("init"); e != nil {
 				return e

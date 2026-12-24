@@ -13,7 +13,7 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.14 | Edition: 0.1.0 planning | Last edited: 2026-12-24T02:07:08+00:00
+Document revision: rev.15 | Edition: 0.1.0 planning | Last edited: 2026-12-24T23:39:07+00:00
 
 Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
 
@@ -40,3 +40,5 @@ Review before approval added to the lab. Next: service units and packaging, so a
 Setup and removal with one command each, with automatic start and renewal, added to the lab. Next: connect GoreeCloud AI to Context with consent, a visible record and an off switch.
 
 GoreeCloud AI can use Context on one computer, with consent, a record and an off switch. Search by words added to the lab. Next: let GoreeCloud AI send the question, then upgrades that keep the keys.
+
+GoreeCloud AI sends the question to Context. Updates that keep the keys added to the lab. Next: limits for each account, so that one program cannot keep the service busy, and signed answers.

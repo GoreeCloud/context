@@ -7,8 +7,6 @@ package setup
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -85,11 +83,12 @@ type made struct {
 	Kind string `json:"kind"` // "folder", "file", "user" or "group".
 	Name string `json:"name"`
 	ID   int    `json:"id,omitempty"`     // Of an account or group.
-	Sum  string `json:"sha256,omitempty"` // Of a starter file.
+	Sum  string `json:"sha256,omitempty"` // Of a file, as it was written.
 }
 type log struct {
-	Version int    `json:"version"`
-	Made    []made `json:"made"`
+	Version int     `json:"version"`
+	Made    []made  `json:"made"`
+	Update  *change `json:"update,omitempty"`
 }
 
 // Machine is everything setup touches. Tests replace it.
@@ -102,10 +101,29 @@ type Machine struct {
 	self func() (io.ReadCloser, error)
 	ping func() error
 	init func(m *Machine, now time.Time) error
-	log  log
+	// pause waits as long as a program may need to fail after it started.
+	pause func()
+	// before runs before each change to a file. Only tests set it.
+	before func(path string) error
+	log    log
 }
 
 func (m *Machine) at(p string) string { return m.root + p }
+
+func (m *Machine) touch(p string) error {
+	if m.before == nil {
+		return nil
+	}
+	return m.before(p)
+}
+
+// sync makes a finished rename last, even if the power fails now.
+func (m *Machine) sync(p string) {
+	if d, e := os.Open(m.at(filepath.Dir(p))); e == nil {
+		_ = d.Sync()
+		_ = d.Close()
+	}
+}
 
 // Real returns the machine this program runs on.
 func Real() (*Machine, error) {
@@ -124,7 +142,8 @@ func Real() (*Machine, error) {
 			}
 			return e
 		},
-		init: keysAndFolders,
+		init:  keysAndFolders,
+		pause: func() { time.Sleep(2 * time.Second) },
 	}, nil
 }
 
@@ -311,6 +330,10 @@ func draft(path string) string {
 
 // put replaces a file in one step.
 func (m *Machine) put(path string, data []byte, mode os.FileMode) error {
+	// An interrupted command may have left its draft.
+	if e := errors.Join(m.touch(path), m.drop(draft(path))); e != nil {
+		return e
+	}
 	f, e := os.OpenFile(m.at(draft(path)), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if e != nil {
 		return e
@@ -321,7 +344,10 @@ func (m *Machine) put(path string, data []byte, mode os.FileMode) error {
 	if e != nil {
 		return e
 	}
-	return os.Rename(f.Name(), m.at(path))
+	if e = os.Rename(f.Name(), m.at(path)); e == nil {
+		m.sync(path)
+	}
+	return e
 }
 
 // drop removes a file if it is there. It looks first, because removing from a
@@ -330,6 +356,9 @@ func (m *Machine) drop(p string) error {
 	if !m.exists(p) {
 		return nil
 	}
+	if e := m.touch(p); e != nil {
+		return e
+	}
 	return os.Remove(m.at(p))
 }
 
@@ -337,7 +366,7 @@ func (m *Machine) drop(p string) error {
 func (m *Machine) making(x made) error {
 	m.log.Made = append(m.log.Made, x)
 	if e := m.save(); e != nil {
-		return errors.New("the setup record cannot be written")
+		return fmt.Errorf("the setup record cannot be written: %w", e)
 	}
 	return nil
 }
@@ -351,7 +380,7 @@ func (m *Machine) exists(p string) bool {
 // anything.
 func (m *Machine) clear() error {
 	if m.exists(record) {
-		return errors.New("Context is already set up here, or an earlier setup was interrupted; run remove first")
+		return errors.New("Context is already set up here; for a new version, use update. If an earlier setup was interrupted, run remove first")
 	}
 	paths := []string{program, base, conf, runtime}
 	for name := range unitFiles() {
@@ -389,6 +418,11 @@ func (m *Machine) Install(ctx context.Context, now time.Time) (err error) {
 	if e := os.Mkdir(m.at(base), 0755); e != nil {
 		return fmt.Errorf("the main folder cannot be made; nothing was changed: %w", e)
 	}
+	free, e := m.lock()
+	if e != nil {
+		return e
+	}
+	defer free()
 	defer func() {
 		if err == nil {
 			return
@@ -436,7 +470,7 @@ func (m *Machine) Install(ctx context.Context, now time.Time) (err error) {
 		return step(e, "the keys cannot be made")
 	}
 	for _, name := range []string{mainUnit, renewal, timer} {
-		if e := errors.Join(m.making(made{Kind: "file", Name: units + "/" + name}), m.put(units+"/"+name, []byte(unitFiles()[name]), 0644)); e != nil {
+		if e := errors.Join(m.making(made{Kind: "file", Name: units + "/" + name, Sum: sum([]byte(unitFiles()[name]))}), m.put(units+"/"+name, []byte(unitFiles()[name]), 0644)); e != nil {
 			return step(e, "a service file cannot be written")
 		}
 	}
@@ -479,7 +513,7 @@ func (m *Machine) installProgram() error {
 	if e != nil {
 		return e
 	}
-	return errors.Join(m.making(made{Kind: "file", Name: program}), m.put(program, raw, 0755))
+	return errors.Join(m.making(made{Kind: "file", Name: program, Sum: sum(raw)}), m.put(program, raw, 0755))
 }
 
 func (m *Machine) starterFiles() error {
@@ -498,8 +532,7 @@ func (m *Machine) starterFiles() error {
 			if filepath.Dir(p) != d.path {
 				continue
 			}
-			sum := sha256.Sum256([]byte(text))
-			if e := errors.Join(m.making(made{Kind: "file", Name: p, Sum: hex.EncodeToString(sum[:])}), m.put(p, []byte(text), 0640), m.own(m.at(p), 0, d.gid)); e != nil {
+			if e := errors.Join(m.making(made{Kind: "file", Name: p, Sum: sum([]byte(text))}), m.put(p, []byte(text), 0640), m.own(m.at(p), 0, d.gid)); e != nil {
 				return e
 			}
 		}
@@ -602,7 +635,7 @@ func ours(x made) bool {
 		_, text := starter[x.Name]
 		return x.Name == program || text || unit && strings.HasPrefix(x.Name, units+"/")
 	case "folder":
-		return x.Name == base || x.Name == files || x.Name == conf || x.Name == base+"/new-keys" ||
+		return x.Name == base || x.Name == files || x.Name == conf || x.Name == base+"/new-keys" || x.Name == previous ||
 			slices.ContainsFunc(accounts, func(a account) bool {
 				return x.Name == base+"/"+a.folder || x.Name == keysOf(a.folder) && a.name != service
 			})
@@ -629,7 +662,7 @@ func (m *Machine) yours() []string {
 				return nil
 			}
 			if raw, err := os.ReadFile(x); err == nil && e.Type().IsRegular() {
-				if sum := sha256.Sum256(raw); sums[p] == hex.EncodeToString(sum[:]) {
+				if sums[p] == sum(raw) {
 					return nil
 				}
 			}
@@ -670,6 +703,11 @@ func (m *Machine) PlanRemoval(all bool) (string, error) {
 
 // Remove takes away what Install made and returns the files it kept.
 func (m *Machine) Remove(ctx context.Context, all bool) ([]string, error) {
+	free, e := m.lock()
+	if e != nil {
+		return nil, e
+	}
+	defer free()
 	if e := m.load(); e != nil {
 		return nil, e
 	}
@@ -763,7 +801,8 @@ func (m *Machine) undo(ctx context.Context, all bool) ([]string, error) {
 	if e := errors.Join(bad...); e != nil {
 		return kept, e
 	}
-	if e := errors.Join(m.drop(draft(record)), m.drop(record)); e != nil {
+	// An update that was cut off early can leave a copy that is not recorded.
+	if e := errors.Join(m.discard(), m.drop(draft(record)), m.drop(record)); e != nil {
 		return kept, e
 	}
 	// Fails on purpose while kept files are inside.

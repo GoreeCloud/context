@@ -229,12 +229,12 @@ func TestInstallAndRemoveNeedAnAdministrator(t *testing.T) {
 	if e := call("install", "-plan"); e != nil || !strings.Contains(out.String(), "gc-context-issuer") {
 		t.Fatal(e, out.String())
 	}
-	for _, bad := range [][]string{{"install"}, {"install", "-yes"}, {"remove"}, {"remove", "-yes"}, {"remove", "-plan"}} {
+	for _, bad := range [][]string{{"install"}, {"install", "-yes"}, {"remove"}, {"remove", "-yes"}, {"remove", "-plan"}, {"update"}, {"update", "-yes"}, {"update", "-plan"}, {"update", "-back"}} {
 		if e := call(bad...); e == nil || !strings.Contains(e.Error(), "administrator") {
 			t.Errorf("%v: %v", bad, e)
 		}
 	}
-	for _, bad := range [][]string{{"install", "-plan", "-home", "x"}, {"install", "-plan", "extra"}, {"remove", "-home", "x"}} {
+	for _, bad := range [][]string{{"install", "-plan", "-home", "x"}, {"install", "-plan", "extra"}, {"remove", "-home", "x"}, {"update", "-home", "x"}, {"update", "extra"}} {
 		if e := call(bad...); e == nil || strings.Contains(e.Error(), "administrator") {
 			t.Errorf("%v: %v", bad, e)
 		}
