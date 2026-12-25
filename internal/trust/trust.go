@@ -41,6 +41,15 @@ type RequestPayload struct {
 	Request       resolver.Request `json:"request"`
 }
 
+// AnswerPayload binds a package to one request, and so to one question, one asker
+// and one moment. Without the binding, an old answer could be passed off as new.
+type AnswerPayload struct {
+	Audience      string           `json:"audience"`
+	CatalogDigest string           `json:"catalog_digest"`
+	RequestDigest string           `json:"request_digest"`
+	Package       compiler.Package `json:"package"`
+}
+
 // AcquisitionPayload authorizes reading exact source revisions for one catalog.
 // The manifest carries its own short lease.
 type AcquisitionPayload struct {
@@ -165,6 +174,18 @@ func SignHead(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
 }
 func VerifyHead(key ed25519.PublicKey, e Envelope, out any) error {
 	if len(key) != ed25519.PublicKeySize || !verify(key, "head", e, out) {
+		return ErrDenied
+	}
+	return nil
+}
+
+// SignAnswer and VerifyAnswer cover what the service sends back. The caller of
+// VerifyAnswer must compare the payload with its own request.
+func SignAnswer(key ed25519.PrivateKey, raw []byte) (Envelope, error) {
+	return sign(key, "answer", raw)
+}
+func VerifyAnswer(key ed25519.PublicKey, e Envelope, out any) error {
+	if len(key) != ed25519.PublicKeySize || !verify(key, "answer", e, out) {
 		return ErrDenied
 	}
 	return nil

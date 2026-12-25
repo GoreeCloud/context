@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.20 | Edition: 0.1.0 development | Last edited: 2026-12-25T00:53:01+00:00
+Document revision: rev.21 | Edition: 0.1.0 development | Last edited: 2026-12-25T10:49:22+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -156,7 +156,7 @@ Limits: everything still runs under one operating system account, so a program u
 
 The service, the issuer, the root and the agent can each run under their own operating system account.
 
-- **Folders:** `split` moves one job's keys into a new folder and deletes the old copy. The service's folder then holds no private key.
+- **Folders:** `split` moves one job's keys into a new folder and deletes the old copy. The service's folder then holds only the private key that signs its answers.
 - **Reaching the service:** other accounts use only its Unix socket. The socket's folder decides who may connect. Both sides refuse a folder that anyone but its owner can write to, or one in a place where another user could have made it first.
 - **Handing over documents:** the issuer sends the signed catalog, and the root sends the signed key list, over the socket. The service trusts the signatures, not the sender. It checks every part before storing it and accepts only something newer.
 - **New keys:** `newkey` makes a key where it will be used and a request that proves possession. The root's account approves it and must name the role. The private key never moves.
@@ -168,7 +168,7 @@ Limits:
 
 - Setup still creates every key in one place before `split`.
 - If the service misses a key list until it expires, or is restored to a copy from before a root key change, the lab must be set up again.
-- The agent trusts what the service answers. Answers are not signed.
+- Answers are signed since a later change; see [Signed answers](#signed-answers-linux-lab).
 - Programs under the same account share one limit; see [Limits for each account](#limits-for-each-account-linux-lab).
 - The refresher still shares the issuer's keys.
 - The accounts, groups and folders are set up by hand. Automatic start and packaging are not built.
@@ -244,7 +244,6 @@ Limits:
 
 - This is still the lab: one agent, one source folder, made-up files only.
 - The first keys are made in one place by the administrator, then moved apart.
-- Answers are not signed.
 - GoreeCloud Containers has nothing to install yet, so systemd runs the service directly.
 - The [official icon](../assets/README.md) exists. Only the README shows it, because Context has no app or site yet.
 
@@ -303,6 +302,34 @@ Limits:
 - During a flood of new connections, an answer can take about a second longer, because the queue in front of the socket is shared.
 - Eight accounts that work together can still keep others out. Only an administrator can let an account in.
 - The numbers are first guesses. They have not been tuned with real use.
+
+## Signed answers (Linux lab)
+
+The service signs every answer, and the one who asked checks it before using it. An answer that was changed, swapped, repeated or made by someone else is thrown away, whatever it says. This matters once answers pass through something in between, such as a relay or another device.
+
+**Who vouches for whom:** the root key signs the key list. A catalog key on that list signs the pointer to the current approval. That pointer names the answer key, and the answer key signs the answer. The issuer signs a new pointer every two minutes, so nobody has to approve the answer key, and a stolen one is worthless within ten minutes after it is replaced.
+
+**An answer is bound to its question.** It carries the digest of the signed request, which holds a random number used once. An old answer never fits a new question, not even the same one.
+
+**The one who asks no longer believes the service about keys.**
+
+- The agent's folder has its own copy of the key list. It accepts a newer one only if a root key it knows has signed it, and never an older pointer than it has seen.
+- If the root key changed while the agent was not looking, it follows the signed changes one after the other. The service keeps the last 16.
+- A folder from before this change takes the list that the service has at the first question, over the service's own socket, which no other account can stand in for. From then on it is as strict as the others.
+- If the changes cannot be followed, `lab pin` shows both root keys and asks a person.
+
+**The answer key** is made by the service at its first start and lies in its private folder. It is not locked with a second file, because the service needs both without anyone present. If it is lost, a new one is made and works from the next renewal. A damaged one stops the service instead of being replaced quietly.
+
+**What this does not do:**
+
+- It does not make a file true or safe. It proves that Context sent this, not that the text in it is right.
+- It cannot stop someone in between from blocking answers, or from saying "refused" or "busy". Those are not signed.
+- Whoever takes over the service's account can sign false answers until the service is stopped or its key is replaced.
+- The AI program gets the answer from the `mcp` process under its own account. That process does the checking; the program itself sees no signature.
+
+Evidence: tests put a program in between that changes answers in eleven ways, fakes pointers, key lists and a complete second Context, and repeats old answers and pointers. Each time nothing was used. `scripts/check-install.sh` does it once with a real service.
+
+**After an update,** AI programs that were already running have to be started again: the earlier program cannot read signed answers. `lab update -back` still works. If the earlier version does not work, the newer one now comes back by itself.
 
 ## Search (Linux lab)
 

@@ -256,7 +256,7 @@ func (m *Machine) Update(ctx context.Context) (string, error) {
 	if e != nil {
 		e = fmt.Errorf("the new version did not work: %w", e)
 		// The caller may have been stopped; going back must still finish.
-		if be := m.restore(context.WithoutCancel(ctx), was); be != nil {
+		if be := m.restore(context.WithoutCancel(ctx), was, false); be != nil {
 			return "", fmt.Errorf("%w\nThe earlier version could not be brought back: %v\nRun \"gc-context lab update -back\" to try again", e, be)
 		}
 		return "", fmt.Errorf("%w\nThe earlier version is back%s", e, map[bool]string{true: " and running", false: ""}[was.Running])
@@ -394,8 +394,9 @@ func (m *Machine) start(ctx context.Context, all map[string][]byte, was change) 
 }
 
 // restore puts the earlier version back. The copies stay until it works, so it
-// can be repeated after a failure.
-func (m *Machine) restore(ctx context.Context, was change) error {
+// can be repeated after a failure. With strict set it also has to be able to
+// renew the last approval.
+func (m *Machine) restore(ctx context.Context, was change, strict bool) error {
 	old := map[string][]byte{}
 	for _, p := range replaced() {
 		raw, e := m.read(copyOf(p))
@@ -412,9 +413,19 @@ func (m *Machine) restore(ctx context.Context, was change) error {
 	if e := m.start(ctx, old, was); e != nil {
 		return e
 	}
+	if was.Renewing {
+		// The version that was here may have renewed the approval in a form that
+		// this one does not know. Then its own renewal puts that right.
+		if e := m.run(ctx, "systemctl", "start", renewal); e != nil && strict {
+			return fmt.Errorf("the last approval cannot be renewed: %w", e)
+		}
+	}
 	// The earlier record comes back as it was, because the earlier version may
 	// not understand a newer one. From here on, this is over.
-	if e := errors.Join(m.touch(record), os.Rename(m.at(oldRecord), m.at(record))); e != nil {
+	if e := m.touch(record); e != nil {
+		return e
+	}
+	if e := os.Rename(m.at(oldRecord), m.at(record)); e != nil {
 		return e
 	}
 	m.sync(record)
@@ -446,7 +457,15 @@ func (m *Machine) Back(ctx context.Context) (string, error) {
 	if _, e = m.PlanBack(); e != nil {
 		return "", e
 	}
+	// The version that is here now works, unless an update was cut off.
+	var here map[string][]byte
 	if m.log.Update == nil {
+		here = map[string][]byte{}
+		for _, p := range replaced() {
+			if here[p], e = m.read(p); e != nil {
+				return "", fmt.Errorf("%w; nothing was changed", e)
+			}
+		}
 		was := m.now(ctx)
 		if e = ctx.Err(); e != nil {
 			return "", fmt.Errorf("nothing was changed: %w", e)
@@ -457,8 +476,19 @@ func (m *Machine) Back(ctx context.Context) (string, error) {
 		}
 	}
 	was := *m.log.Update
-	if e = m.restore(ctx, was); e != nil {
-		return "", fmt.Errorf("the earlier version could not be brought back: %w\nRun this again to finish", e)
+	if e = m.restore(ctx, was, here != nil); e != nil {
+		e = fmt.Errorf("the earlier version did not work: %w", e)
+		if here == nil {
+			return "", fmt.Errorf("%w\nRun this again to finish", e)
+		}
+		m.log.Update = nil
+		if be := errors.Join(m.start(context.WithoutCancel(ctx), here, was), m.save()); be != nil {
+			return "", fmt.Errorf("%w\nThe newer version could not be brought back either: %v\nRun this again", e, be)
+		}
+		if was.Renewing {
+			_ = m.run(context.WithoutCancel(ctx), "systemctl", "start", renewal)
+		}
+		return "", fmt.Errorf("%w\nThe newer version is back%s", e, map[bool]string{true: " and running", false: ""}[was.Running])
 	}
 	return m.report("The earlier version is back", was), nil
 }

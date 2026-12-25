@@ -96,12 +96,13 @@ func (h *Home) genuineSocket() bool {
 	return e == nil && s.Mode()&os.ModeSocket != 0 && owner(s) == owner(d)
 }
 
-// keySet returns the list of public keys. Outside the service's folder it comes
-// from the service and is used only to pick which of this duty's own keys to
-// sign with. The root duty keeps its own copy, because it signs the next list.
+// keySet returns the list of public keys. The issuer takes it from the service
+// and uses it only to pick which of its own keys to sign with. The root and the
+// agent keep a copy of their own: one signs the next list, the other checks what
+// the service sends.
 func (h *Home) keySet(ctx context.Context) (anchor.KeySet, error) {
-	if h.cfg.Duty == "" || h.cfg.Duty == rootDuty {
-		_, k, e := h.anchorState()
+	if h.cfg.Duty != issuerDuty {
+		_, k, e := h.follow(ctx, time.Now())
 		return k, e
 	}
 	var s anchor.SignedKeySet
@@ -163,6 +164,10 @@ func (h *Home) save(b bundle, now time.Time) error {
 	}
 	var next anchor.Head
 	if strictjson.Decode(b.Head.Payload, &next) != nil {
+		return ErrRefused
+	}
+	// Answers signed with any other key would be refused by everyone.
+	if k, e := h.answerKey(); e != nil || !bytes.Equal(next.AnswerKey, public(k)) {
 		return ErrRefused
 	}
 	if _, old, e := h.published(); e == nil && (next.KeySetVersion < old.KeySetVersion || next.KeySetVersion == old.KeySetVersion && next.Sequence <= old.Sequence) {
@@ -271,7 +276,7 @@ func (h *Home) Split(name, to string) (err error) {
 			return bad
 		}
 	}
-	if d == rootDuty {
+	if d == rootDuty || d == agentDuty {
 		a, _, e := h.anchorState()
 		if e != nil {
 			return e

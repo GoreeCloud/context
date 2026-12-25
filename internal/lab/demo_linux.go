@@ -14,7 +14,6 @@ import (
 	"github.com/GoreeCloud/context/internal/compiler"
 	"github.com/GoreeCloud/context/internal/keystore"
 	"github.com/GoreeCloud/context/internal/statefile"
-	"github.com/GoreeCloud/context/internal/trust"
 )
 
 // actions is everything the checks need someone to do. The demo does it all from
@@ -23,8 +22,8 @@ type actions interface {
 	write(name, text string) error
 	issue() error
 	ask(destination string, budget int) (compiler.Package, error)
-	sign(destination, platform string) (trust.Envelope, error)
-	send(trust.Envelope) (compiler.Package, error)
+	sign(destination, platform string) (question, error)
+	send(question) (compiler.Package, error)
 	rotate(keystore.Role) error
 	retire(keystore.Role) error
 	bundle() ([]byte, error)
@@ -155,7 +154,8 @@ func check(a actions, passed func(string)) error {
 	if e != nil || a.setBundle(old) != nil {
 		return errors.New("the published catalog cannot be swapped")
 	}
-	if !refused(ask("local")) {
+	// Depending on the account, the service or the one who asks notices first.
+	if p, e = ask("local"); e == nil || len(p.Entries) != 0 {
 		return errors.New("demo check failed: rollback")
 	}
 	if a.setBundle(latest) != nil {
@@ -165,7 +165,7 @@ func check(a actions, passed func(string)) error {
 		return errors.New("demo check failed: recovery")
 	}
 	passed("Putting the old catalog back was refused; restoring the current one worked")
-	var none trust.Envelope
+	var none question
 	if !refused(a.send(none)) {
 		return errors.New("demo check failed: unsigned request")
 	}
@@ -201,10 +201,10 @@ func (t together) issue() error {
 func (t together) ask(destination string, budget int) (compiler.Package, error) {
 	return t.h.Ask(t.ctx, t.agent(), destination, "", budget, time.Now())
 }
-func (t together) sign(destination, platform string) (trust.Envelope, error) {
+func (t together) sign(destination, platform string) (question, error) {
 	return t.h.sign(t.ctx, t.agent(), destination, platform, "", 4096, time.Now())
 }
-func (t together) send(env trust.Envelope) (compiler.Package, error) { return t.h.send(t.ctx, env) }
+func (t together) send(q question) (compiler.Package, error) { return t.h.send(t.ctx, q) }
 func (t together) rotate(r keystore.Role) error {
 	_, e := t.h.Rotate(t.keys, r, time.Now())
 	return e

@@ -17,8 +17,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/GoreeCloud/context/internal/trust"
 )
 
 // paused is a limiter whose clock stands still and that does not wait.
@@ -116,8 +114,18 @@ func TestWorkAtTheSameMoment(t *testing.T) {
 	}
 	end()
 	ends[1]()
-	if u := f.accounts[1]; u.busy != 0 || len(u.slots[asking]) != 0 {
-		t.Fatal("places were lost", u)
+	// ends[0] runs beside this and may not be done yet.
+	for i := 0; ; i++ {
+		f.mu.Lock()
+		u := *f.accounts[1]
+		f.mu.Unlock()
+		if u.busy == 0 && len(u.slots[asking]) == 0 {
+			break
+		}
+		if i == 200 {
+			t.Fatal("places were lost", u)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
@@ -318,7 +326,7 @@ func TestAskingDuringARenewal(t *testing.T) {
 	r.issue()
 	r.serve(time.Now)
 	signed, renewals, destination, text := 0, 0, "local", 0
-	sign := func(ctx context.Context) (trust.Envelope, error) {
+	sign := func(ctx context.Context) (question, error) {
 		env, e := r.h.sign(ctx, r.agent, destination, "linux", "", 100, time.Now())
 		if signed++; signed <= renewals {
 			text++ // Two approvals of the same files in one second are the same.
@@ -341,7 +349,7 @@ func TestAskingDuringARenewal(t *testing.T) {
 	}
 	// The same for an assistant.
 	signed, renewals, destination = 0, 1, "local"
-	got := r.h.mcpServer(100, func(ctx context.Context, _ string, _ int) (trust.Envelope, error) { return sign(ctx) }).Tools[0].Call(ctx, map[string]json.RawMessage{})
+	got := r.h.mcpServer(100, func(ctx context.Context, _ string, _ int) (question, error) { return sign(ctx) }).Tools[0].Call(ctx, map[string]json.RawMessage{})
 	if got.IsError || signed != 2 {
 		t.Fatal(got, signed)
 	}
@@ -368,7 +376,7 @@ func TestBusyIsNotARefusal(t *testing.T) {
 		t.Fatal("the requests were counted for the wrong account")
 	}
 	// The assistant hears that it may try again, not that nothing is there.
-	sign := func(context.Context, string, int) (trust.Envelope, error) { return trust.Envelope{}, nil }
+	sign := func(context.Context, string, int) (question, error) { return question{}, nil }
 	got := r.h.mcpServer(100, sign).Tools[0].Call(ctx, map[string]json.RawMessage{})
 	if !got.IsError || !strings.Contains(got.Text, "Context is busy") || strings.Contains(got.Text, "refused") {
 		t.Fatal(got)

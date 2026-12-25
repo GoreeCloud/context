@@ -16,7 +16,6 @@ import (
 	"github.com/GoreeCloud/context/internal/compiler"
 	"github.com/GoreeCloud/context/internal/keystore"
 	"github.com/GoreeCloud/context/internal/statefile"
-	"github.com/GoreeCloud/context/internal/trust"
 )
 
 const mcpMeta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}`
@@ -149,10 +148,10 @@ func TestMCPRefusals(t *testing.T) {
 	r := setup(t)
 	r.issue()
 	r.serve(time.Now)
-	fixed := func(env trust.Envelope) requestSigner {
-		return func(context.Context, string, int) (trust.Envelope, error) { return env, nil }
+	fixed := func(q question) requestSigner {
+		return func(context.Context, string, int) (question, error) { return q, nil }
 	}
-	signed := func(destination, platform string) trust.Envelope {
+	signed := func(destination, platform string) question {
 		env, e := r.h.sign(ctx, r.agent, destination, platform, "", 100, time.Now())
 		if e != nil {
 			t.Fatal(e)
@@ -171,7 +170,7 @@ func TestMCPRefusals(t *testing.T) {
 	}
 	r.refusedByMCP("same signed request twice", r.through(100, "{}", fixed(once)))
 	r.refusedByMCP("another platform", r.through(100, "{}", fixed(signed("local", "android"))))
-	r.refusedByMCP("unsigned", r.through(100, "{}", fixed(trust.Envelope{})))
+	r.refusedByMCP("unsigned", r.through(100, "{}", fixed(question{})))
 	r.refusedByMCP("too small for the rule", r.tool("local", 100, `{"max_bytes":8}`))
 	r.refusedByMCP("destination without a grant", r.tool("cloud", 100, "{}"))
 	r.refusedByMCP("more than the grant allows", r.tool("local", 101, "{}"))
@@ -192,7 +191,9 @@ func TestMCPRefusals(t *testing.T) {
 	if e = statefile.Write(r.h.dir, bundleName, old, false); e != nil {
 		t.Fatal(e)
 	}
-	r.refusedByMCP("old catalog put back", r.tool("local", 100, "{}"))
+	if a := r.tool("local", 100, "{}"); !a.Result.IsError || !strings.Contains(a.Result.Content[0].Text, "thrown away") || a.Result.StructuredContent != nil {
+		t.Fatalf("old catalog put back: %+v", a)
+	}
 	if e = statefile.Write(r.h.dir, bundleName, current, false); e != nil {
 		t.Fatal(e)
 	}
@@ -214,9 +215,9 @@ func TestMCPRefusals(t *testing.T) {
 
 func TestMCPArguments(t *testing.T) {
 	r := setup(t)
-	never := func(context.Context, string, int) (trust.Envelope, error) {
+	never := func(context.Context, string, int) (question, error) {
 		t.Error("signed a request with bad arguments")
-		return trust.Envelope{}, ErrRefused
+		return question{}, ErrRefused
 	}
 	for _, a := range []string{`{"max_bytes":0}`, `{"max_bytes":-1}`, `{"max_bytes":101}`, `{"max_bytes":1.5}`, `{"max_bytes":1e1}`, `{"max_bytes":"9"}`, `{"max_bytes":null}`, `{"max_bytes":99999999999999999999}`, `{"destination":"cloud"}`, `{"platform":"android"}`, `{"max_bytes":9,"destination":"cloud"}`, `{"Max_bytes":9}`,
 		`{"question":""}`, `{"question":" \n"}`, `{"question":7}`, `{"question":null}`, `{"question":["a"]}`, `{"question":"a\u001b[2J"}`, `{"question":"tent","destination":"cloud"}`, `{"question":"tent","max_bytes":0}`, `{"question":"` + strings.Repeat("a", compiler.MaxQuestion+1) + `"}`} {

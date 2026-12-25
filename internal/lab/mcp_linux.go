@@ -16,7 +16,6 @@ import (
 	"github.com/GoreeCloud/context/internal/compiler"
 	"github.com/GoreeCloud/context/internal/keystore"
 	"github.com/GoreeCloud/context/internal/mcp"
-	"github.com/GoreeCloud/context/internal/trust"
 )
 
 const (
@@ -93,7 +92,7 @@ func textLines(s string) []string {
 
 // requestSigner returns a fresh signed request for at most budget bytes of content.
 // An empty question asks for whole files.
-type requestSigner func(ctx context.Context, question string, budget int) (trust.Envelope, error)
+type requestSigner func(ctx context.Context, words string, budget int) (question, error)
 
 // ServeMCP offers the lab's agent one read-only tool over in and out. The person
 // who starts it fixes the destination and the largest answer. A caller can only
@@ -111,8 +110,8 @@ func (h *Home) ServeMCP(ctx context.Context, agentFile, destination string, budg
 	if !s.Holds(keystore.Agent) {
 		return errors.New("the agent key cannot be unlocked")
 	}
-	return h.mcpServer(budget, func(ctx context.Context, question string, n int) (trust.Envelope, error) {
-		return h.sign(ctx, agentFile, destination, h.cfg.Platform, question, n, time.Now())
+	return h.mcpServer(budget, func(ctx context.Context, words string, n int) (question, error) {
+		return h.sign(ctx, agentFile, destination, h.cfg.Platform, words, n, time.Now())
 	}).Serve(ctx, in, out)
 }
 
@@ -125,7 +124,7 @@ func (h *Home) mcpServer(budget int, sign requestSigner) *mcp.Server {
 		Input:       json.RawMessage(`{"type":"object","properties":{"question":{"type":"string","minLength":1,"maxLength":` + longest + `,"description":"What the user asks, in the user's own words. Names, places and topics help most. Leave out to get whole files."},"max_bytes":{"type":"integer","minimum":1,"maximum":` + limit + `,"description":"Largest amount of content to return, in bytes. Leave out for the limit set by the owner."}},"additionalProperties":false}`),
 		Output:      outputSchema,
 		Call: func(ctx context.Context, arguments map[string]json.RawMessage) mcp.Result {
-			n, question, bad := budget, "", false
+			n, words, bad := budget, "", false
 			for name, raw := range arguments {
 				switch name {
 				case "max_bytes":
@@ -133,7 +132,7 @@ func (h *Home) mcpServer(budget int, sign requestSigner) *mcp.Server {
 					bad = bad || e != nil || v < 1 || v > budget
 					n = v
 				case "question":
-					bad = bad || json.Unmarshal(raw, &question) != nil || strings.TrimSpace(question) == "" || !compiler.ValidQuestion(question)
+					bad = bad || json.Unmarshal(raw, &words) != nil || strings.TrimSpace(words) == "" || !compiler.ValidQuestion(words)
 				default:
 					bad = true
 				}
@@ -143,9 +142,15 @@ func (h *Home) mcpServer(budget int, sign requestSigner) *mcp.Server {
 			}
 			ctx, cancel := context.WithTimeout(ctx, callTimeout)
 			defer cancel()
-			p, e := h.exchange(ctx, func(ctx context.Context) (trust.Envelope, error) { return sign(ctx, question, n) })
+			p, e := h.exchange(ctx, func(ctx context.Context) (question, error) { return sign(ctx, words, n) })
 			if errors.Is(e, ErrRefused) {
 				return mcp.Result{Text: "Context refused the request. No context is available.", IsError: true}
+			}
+			if errors.Is(e, ErrUnproven) {
+				return mcp.Result{Text: "What came back was not signed by this Context for this question, so it was thrown away. No context is available. Tell the user, because someone may be tampering with it.", IsError: true}
+			}
+			if errors.Is(e, errOldPointer) || errors.Is(e, errOldKeys) || errors.Is(e, errRoots) {
+				return mcp.Result{Text: "Context is not available: " + e.Error() + ".", IsError: true}
 			}
 			if errors.Is(e, ErrBusy) {
 				return mcp.Result{Text: "Context is busy, so this question was not answered. Wait a few seconds, then ask it once more. If it is still busy, tell the user.", IsError: true}

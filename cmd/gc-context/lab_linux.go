@@ -48,6 +48,7 @@ For running each job under its own account by hand:
   approve   trust a requested key, in the root's folder
   deliver   send the root's key list to the service again
   forget    delete a retired private key in the issuer's or agent's folder
+  pin       in the agent's folder: trust the root key that the service has now
 
 Lab mode keeps every key on one machine, under one account. Do not use it for real family data.
 Run "gc-context lab COMMAND -h" for options.`
@@ -392,6 +393,41 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 			return showChange(h.Approve(*keys, r, q, time.Now()))
 		}
 		return h.Forget(ctx, *keys, r, *id)
+	case "pin":
+		root := f.String("root", "", "for scripts: agree without asking, if this is the root key that the service has")
+		h, e := open()
+		if e != nil {
+			return e
+		}
+		p, e := h.NewPin(ctx)
+		if e != nil {
+			return e
+		}
+		if p.Old == p.New {
+			fmt.Fprintln(out, "This account already trusts that root key. Nothing was changed.")
+			return nil
+		}
+		if *root != "" && *root != p.New {
+			return errors.New("the service has a different root key; nothing was changed")
+		}
+		if *root == "" {
+			print := func() error {
+				old := p.Old
+				if old == "" {
+					old = "none"
+				}
+				_, e := fmt.Fprintf(notes, "Trusted here so far: %s\nThe service has now:  %s\n\nWhoever holds this root key decides which answers count as genuine. Compare it with root_key in \"gc-context lab status\", run from the service's own folder.\n", old, p.New)
+				return e
+			}
+			if e = askYes(ctx, in, notes, errNotChanged, "a script can use -root with the key it expects", "trust it", print); e != nil {
+				return e
+			}
+		}
+		if e = h.Accept(p, time.Now()); e != nil {
+			return e
+		}
+		fmt.Fprintln(out, "Trusted from now on:", p.New)
+		return nil
 	case "deliver":
 		h, e := open()
 		if e != nil {
