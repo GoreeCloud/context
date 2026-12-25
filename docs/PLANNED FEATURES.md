@@ -8,7 +8,7 @@ P2: Context Passport, historical revision inspection, relationship graph, verifi
 
 All features remain planned; acceptance requires source ACL enforcement, provenance, explicit partial failures, correct task outcomes, user control and tested portability.
 
-Document revision: rev.15 | Edition: 0.1.0 planning | Last edited: 2026-12-24T23:39:07+00:00
+Document revision: rev.16 | Edition: 0.1.0 planning | Last edited: 2026-12-25T00:53:01+00:00
 
 Initial offline compiler fixture exists on development branch; production resolver, trusted adapters, relevance ranking, token budget, conflict resolution and authentication remain planned.
 
@@ -35,3 +35,5 @@ Lab setup and removal exist for Linux with systemd. Upgrades that keep the keys,
 Word search exists in the lab. Search by meaning, more languages, search across several sources and a stored index for large collections remain planned.
 
 Updates that keep the keys exist in the lab. Signed releases, a version number, and converting keys when their storage changes remain planned.
+
+Limits for each operating system account exist in the lab. Limits for each agent under one account, and settings for the numbers, remain planned.

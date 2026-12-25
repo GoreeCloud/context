@@ -143,13 +143,12 @@ func (h *Home) mcpServer(budget int, sign requestSigner) *mcp.Server {
 			}
 			ctx, cancel := context.WithTimeout(ctx, callTimeout)
 			defer cancel()
-			env, e := sign(ctx, question, n)
-			var p compiler.Package
-			if e == nil {
-				p, e = h.send(ctx, env)
-			}
+			p, e := h.exchange(ctx, func(ctx context.Context) (trust.Envelope, error) { return sign(ctx, question, n) })
 			if errors.Is(e, ErrRefused) {
 				return mcp.Result{Text: "Context refused the request. No context is available.", IsError: true}
+			}
+			if errors.Is(e, ErrBusy) {
+				return mcp.Result{Text: "Context is busy, so this question was not answered. Wait a few seconds, then ask it once more. If it is still busy, tell the user.", IsError: true}
 			}
 			if e != nil {
 				return mcp.Result{Text: "Context is not available. Ask the owner to check that the lab service is running.", IsError: true}

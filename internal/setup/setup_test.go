@@ -395,7 +395,7 @@ func TestInterrupted(t *testing.T) {
 func TestUnits(t *testing.T) {
 	u := unitFiles()
 	for _, name := range []string{mainUnit, renewal} {
-		for _, want := range []string{"NoNewPrivileges=yes", "CapabilityBoundingSet=\n", "ProtectSystem=strict", "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX\n", "SystemCallFilter=@system-service", "InaccessiblePaths=-" + base + "/root -" + keysOf("root"), "UMask=0077"} {
+		for _, want := range []string{"NoNewPrivileges=yes", "CapabilityBoundingSet=\n", "ProtectSystem=strict", "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX\n", "SystemCallFilter=@system-service", "TasksMax=128\n", "InaccessiblePaths=-" + base + "/root -" + keysOf("root"), "UMask=0077"} {
 			if !strings.Contains(u[name], want) {
 				t.Errorf("%s lacks %q", name, want)
 			}

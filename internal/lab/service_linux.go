@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/GoreeCloud/context/internal/anchor"
@@ -35,12 +37,16 @@ const (
 	socketName  = "context.sock"
 	maxRequest  = 64 * 1024
 	maxResponse = 2 * 1024 * 1024
-	maxParallel = 4
-	maxWrites   = 2
 )
 
 // ErrRefused is all an agent learns when a request is not served.
 var ErrRefused = errors.New("context refused the request")
+
+// ErrBusy says nothing about the request: the caller's account has sent too much
+// at the moment.
+var ErrBusy = errors.New("context is busy with other requests from this account; try again in a few seconds")
+
+func isQueueFull(e error) bool { return errors.Is(e, syscall.EAGAIN) }
 
 type service struct {
 	home   *Home
@@ -48,8 +54,7 @@ type service struct {
 	ledger *replay.Ledger
 	files  *localsource.Backend
 	clock  func() time.Time
-	slots  chan struct{}
-	writes chan struct{}
+	fair   *fair
 }
 
 // Handler serves requests using public keys and published documents only. It
@@ -70,7 +75,7 @@ func (h *Home) handler(clock func() time.Time) (*service, error) {
 	if e != nil {
 		return nil, errors.New("the source folder cannot be opened")
 	}
-	return &service{home: h, anchor: a, ledger: l, files: f, clock: clock, slots: make(chan struct{}, maxParallel), writes: make(chan struct{}, maxWrites)}, nil
+	return &service{home: h, anchor: a, ledger: l, files: f, clock: clock, fair: newFair()}, nil
 }
 
 func reply(w http.ResponseWriter, code int, v any) {
@@ -82,6 +87,19 @@ func reply(w http.ResponseWriter, code int, v any) {
 }
 
 func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	k := looking
+	if r.Method == http.MethodPost {
+		k = writing
+		if r.URL.Path == "/v1/compile" {
+			k = asking
+		}
+	}
+	end, ok := s.fair.begin(r.Context(), account(r), k)
+	if !ok {
+		tooBusy(w)
+		return
+	}
+	defer end()
 	switch {
 	case r.URL.Path == "/v1/current" && r.Method == http.MethodGet:
 		// The digest names a catalog but reveals nothing in it.
@@ -104,13 +122,6 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.URL.Path == "/v1/publish" && r.Method == http.MethodPost:
 		s.write(w, r, maxBundle, s.acceptBundle)
 	case r.URL.Path == "/v1/compile" && r.Method == http.MethodPost:
-		select {
-		case s.slots <- struct{}{}:
-			defer func() { <-s.slots }()
-		default:
-			reply(w, http.StatusTooManyRequests, map[string]string{"error": "busy"})
-			return
-		}
 		p, e := s.compile(w, r)
 		if e != nil {
 			reply(w, http.StatusForbidden, map[string]string{"error": "context unavailable"})
@@ -125,13 +136,6 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // write takes a signed document. Whoever sends it, only its signatures and its
 // order decide whether it is accepted.
 func (s *service) write(w http.ResponseWriter, r *http.Request, max int64, accept func([]byte) error) {
-	select {
-	case s.writes <- struct{}{}:
-		defer func() { <-s.writes }()
-	default:
-		reply(w, http.StatusTooManyRequests, map[string]string{"error": "busy"})
-		return
-	}
 	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, max))
 	if e != nil || accept(raw) != nil {
 		reply(w, http.StatusForbidden, map[string]string{"error": "not accepted"})
@@ -232,6 +236,10 @@ func (h *Home) listen() (net.Listener, error) {
 	return l, nil
 }
 
+func (s *service) server() *http.Server {
+	return &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 * 1024, ConnContext: withAccount}
+}
+
 // Serve runs until ctx ends. ready is called once requests are accepted.
 func (h *Home) Serve(ctx context.Context, clock func() time.Time, ready func()) error {
 	s, e := h.handler(clock)
@@ -243,9 +251,9 @@ func (h *Home) Serve(ctx context.Context, clock func() time.Time, ready func()) 
 	if e != nil {
 		return e
 	}
-	srv := &http.Server{Handler: s, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 8 * 1024}
+	srv := s.server()
 	done := make(chan error, 1)
-	go func() { done <- srv.Serve(l) }()
+	go func() { done <- srv.Serve(s.fair.listener(l)) }()
 	if ready != nil {
 		ready()
 	}
@@ -260,10 +268,12 @@ func (h *Home) Serve(ctx context.Context, clock func() time.Time, ready func()) 
 	}
 }
 
-func (h *Home) client() *http.Client {
+// client reports in reached whether a connection was made.
+func (h *Home) client(reached *atomic.Bool) *http.Client {
 	return &http.Client{Timeout: 45 * time.Second, Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		var d net.Dialer
-		return d.DialContext(ctx, "unix", h.socket())
+		c, e := dial(ctx, h.socket())
+		reached.Store(e == nil)
+		return c, e
 	}}}
 }
 
@@ -278,7 +288,12 @@ func (h *Home) call(ctx context.Context, method, path string, body []byte, out a
 	if e != nil {
 		return errors.New("the request cannot be built")
 	}
-	resp, e := h.client().Do(r)
+	var reached atomic.Bool
+	resp, e := h.client(&reached).Do(r)
+	// In a flood, a connection over the limit may be closed without an answer.
+	if e != nil && ctx.Err() == nil && (isQueueFull(e) || reached.Load()) {
+		return ErrBusy
+	}
 	if e != nil {
 		return errNoService
 	}
@@ -286,6 +301,9 @@ func (h *Home) call(ctx context.Context, method, path string, body []byte, out a
 	raw, e := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if e != nil || len(raw) > maxResponse {
 		return errors.New("the service sent an unusable answer")
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return ErrBusy
 	}
 	if resp.StatusCode != http.StatusOK {
 		return ErrRefused
@@ -351,9 +369,31 @@ func (h *Home) send(ctx context.Context, env trust.Envelope) (compiler.Package, 
 // Ask signs a request as the lab's agent and returns the service's answer. With
 // a question, only the matching parts of the files come back. Rules stay whole.
 func (h *Home) Ask(ctx context.Context, agentFile, destination, question string, budget int, now time.Time) (compiler.Package, error) {
-	env, e := h.sign(ctx, agentFile, destination, h.cfg.Platform, question, budget, now)
-	if e != nil {
-		return compiler.Package{}, e
+	return h.exchange(ctx, func(ctx context.Context) (trust.Envelope, error) {
+		return h.sign(ctx, agentFile, destination, h.cfg.Platform, question, budget, now)
+	})
+}
+
+// exchange sends one signed request. A request names the catalog it was made
+// for, and a renewal can put a newer one in its place on the way. Then, and only
+// then, a refusal is followed by one new request.
+func (h *Home) exchange(ctx context.Context, sign func(context.Context) (trust.Envelope, error)) (compiler.Package, error) {
+	for again := false; ; again = true {
+		env, e := sign(ctx)
+		if e != nil {
+			return compiler.Package{}, e
+		}
+		p, e := h.send(ctx, env)
+		if again || !errors.Is(e, ErrRefused) || !h.overtaken(ctx, env) {
+			return p, e
+		}
 	}
-	return h.send(ctx, env)
+}
+
+// overtaken reports whether a newer catalog is in force than the one a request
+// was made for.
+func (h *Home) overtaken(ctx context.Context, env trust.Envelope) bool {
+	var r trust.RequestPayload
+	var now current
+	return strictjson.Decode(env.Payload, &r) == nil && h.call(ctx, http.MethodGet, "/v1/current", nil, &now) == nil && now.Digest != r.CatalogDigest
 }

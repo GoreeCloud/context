@@ -236,7 +236,7 @@ SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 SystemCallErrorNumber=EPERM
 MemoryMax=256M
-TasksMax=64
+TasksMax=128
 `
 	}
 	const about = "Documentation=https://github.com/GoreeCloud/context\n"
@@ -251,6 +251,7 @@ Group=` + callers + `
 SupplementaryGroups=` + readers + `
 RuntimeDirectory=gc-context
 RuntimeDirectoryMode=0750
+Environment=GOMAXPROCS=4
 ExecStart=` + program + ` lab serve -home ` + base + `/service
 Restart=on-failure
 RestartSec=5

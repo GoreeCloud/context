@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.19 | Edition: 0.1.0 development | Last edited: 2026-12-24T23:39:07+00:00
+Document revision: rev.20 | Edition: 0.1.0 development | Last edited: 2026-12-25T00:53:01+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -169,7 +169,7 @@ Limits:
 - Setup still creates every key in one place before `split`.
 - If the service misses a key list until it expires, or is restored to a copy from before a root key change, the lab must be set up again.
 - The agent trusts what the service answers. Answers are not signed.
-- Any caller can keep the service busy. There is no limit for each account.
+- Programs under the same account share one limit; see [Limits for each account](#limits-for-each-account-linux-lab).
 - The refresher still shares the issuer's keys.
 - The accounts, groups and folders are set up by hand. Automatic start and packaging are not built.
 
@@ -244,7 +244,7 @@ Limits:
 
 - This is still the lab: one agent, one source folder, made-up files only.
 - The first keys are made in one place by the administrator, then moved apart.
-- Any caller can keep the service busy, and its answers are not signed.
+- Answers are not signed.
 - GoreeCloud Containers has nothing to install yet, so systemd runs the service directly.
 - The [official icon](../assets/README.md) exists. Only the README shows it, because Context has no app or site yet.
 
@@ -269,6 +269,40 @@ Limits:
 - One earlier version is kept, and updating again replaces it.
 - An AI program that is already running keeps its old code until it is started again. The command names one if it sees it.
 - The service is away for a moment while it restarts.
+
+## Limits for each account (Linux lab)
+
+One busy or broken program cannot keep the others from Context. Each operating system account that reaches the service has an allowance of its own. The kernel names the account, so a program cannot pretend to be another one.
+
+| For each account | At the same moment | After a quiet time | Without a pause |
+| --- | --- | --- | --- |
+| Questions | 2; more wait up to 5 seconds | 60 | 2 a second |
+| Looking up public keys and the current pointer | 2 | 240 | 8 a second |
+| Delivering approvals and key lists | 1 | 30 | 1 a second |
+| Open connections | 32 | | |
+
+- **Too much is not a refusal.** The answer is "busy, try again in a few seconds". The MCP tool tells the AI to wait and ask once more. A real refusal still says so.
+- **Approvals and key changes** come from other accounts than questions do, so a flood of questions cannot stop them.
+- **The list of used requests** holds 4,096 entries for up to five minutes. Six accounts that never stop asking cannot fill it. Before, one could, and nobody would have been answered.
+- **A renewal no longer looks like a refusal.** A question that was signed just before the approval was renewed used to be refused. The program now signs it again, once, and only if a newer catalog is in force.
+- **The service stays inside its own limits.** It serves at most 8 accounts at the same moment and uses at most 4 processor cores.
+
+Evidence: a program under another account flooded a real service on a throwaway machine in seven ways, one after the other, while an agent asked about twice a second.
+
+| | Before | With limits |
+| --- | --- | --- |
+| Questions answered | 41 of 71 | 76 of 76 |
+| Approvals renewed | 10 of 14 | 15 of 15 |
+| Times the service was ended | 2 | 0 |
+
+The service ended because every lookup could hold a thread, and nothing limited lookups. CI repeats three of these floods, and four more with a separate account for each job.
+
+Limits:
+
+- All programs under one account share its allowance. On a lab without separate accounts, that is everything.
+- During a flood of new connections, an answer can take about a second longer, because the queue in front of the socket is shared.
+- Eight accounts that work together can still keep others out. Only an administrator can let an account in.
+- The numbers are first guesses. They have not been tuned with real use.
 
 ## Search (Linux lab)
 

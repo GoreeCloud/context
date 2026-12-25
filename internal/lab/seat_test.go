@@ -554,8 +554,10 @@ func TestWritesAreLimited(t *testing.T) {
 	h := f.open("service")
 	s, e := h.handler(time.Now)
 	f.must(e)
-	for i := 0; i < maxWrites; i++ {
-		s.writes <- struct{}{}
+	s.fair, _ = paused()
+	end, ok := s.fair.begin(ctx, -1, writing)
+	if !ok {
+		t.Fatal("no place")
 	}
 	for _, path := range []string{"/v1/publish", "/v1/keys"} {
 		w := newRecorder(s, "POST", path, "{}")
@@ -563,7 +565,7 @@ func TestWritesAreLimited(t *testing.T) {
 			t.Fatal(path, w.Code)
 		}
 	}
-	<-s.writes
+	end()
 	body := &counter{r: strings.NewReader(strings.Repeat(" ", 16*1024*1024))}
 	if w := newRecorderFrom(s, "POST", "/v1/publish", body); w.Code != http.StatusForbidden || body.n > maxBundle+64*1024 {
 		t.Fatal(w.Code, body.n)

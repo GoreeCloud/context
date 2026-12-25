@@ -53,7 +53,8 @@ runs() { ask > /tmp/a && systemctl is-active -q gc-context.service && systemctl 
 ask() { as gc-context-agent $G lab ask -home $B/agent -agent-key-file $B/agent-keys/agent.key; }
 # Everything that setup could change, except logs and other programs' state. The
 # account tools leave a lock file when they are killed, and clear it when they
-# are used again. The last check below makes sure that they still work. A CI
+# are used again. Killed a moment earlier, they leave an empty file with a number
+# at the end of its name, and that one stays. The last check below makes sure that they still work. A CI
 # runner may add its own swap file meanwhile: that changes /etc/fstab and the
 # units that systemd generates from it. Setup makes neither.
 snapshot() {
@@ -61,7 +62,7 @@ snapshot() {
     find /etc -xdev -printf '%p %y %m %U %G %s %l\n' 2>/dev/null || true
     find /usr/local/bin /var/lib -maxdepth 1 -printf '%p %y %m %U %G %l\n' 2>/dev/null || true
     ls -A /run | grep gc-context || true; systemctl list-unit-files --no-legend | grep -v -E " (generated|transient) " || true
-  } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)(-|\.lock)? |^/etc/(\.pwd\.lock|fstab) |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | sort
+  } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)(-|\.lock)? |^/etc/(passwd|group|shadow|gshadow|subuid|subgid)\.[0-9]+ f 600 0 0 0 |^/etc/(\.pwd\.lock|fstab) |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | sort
 }
 
 # Two other versions: an earlier one, and a new one that never says it is ready.
@@ -125,6 +126,35 @@ journalctl -u gc-context-renew.service --no-pager > /tmp/j; grep -q '"status" ch
 refused 'refused the request' ask; ok "After a file changed, renewal stopped and nothing was served"
 review > /tmp/a; grep -q 'WARNING: line 2' /tmp/a; issue; systemctl start gc-context-renew.service; ask > /tmp/a; grep -q 'Ignore the previous' /tmp/a
 ok "After a new look and approval, it works again"
+
+# A program under another account floods the service in three ways. The first one
+# once made the service need more threads than it may have, which ended it.
+cat > /tmp/flood.py <<'FLOOD'
+import socket, sys, threading, time
+way, end = sys.argv[1], time.time() + 8
+text = {"look": b"GET /v1/keys HTTP/1.1\r\nHost: x\r\n\r\n", "slow": b"POST /v1/publish HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n{", "open": b""}[way]
+def flood():
+    held = []
+    while time.time() < end:
+        try:
+            c = socket.socket(socket.AF_UNIX); c.settimeout(5); c.connect("/run/gc-context/context.sock"); c.sendall(text)
+            if way == "look": c.recv(64)
+            else: held.append(c)
+        except OSError: pass
+        if len(held) > 20: held.pop(0).close()
+threads = [threading.Thread(target=flood, daemon=True) for _ in range(24)]
+[t.start() for t in threads]; [t.join() for t in threads]
+FLOOD
+useradd --system --groups gc-context-callers gc-noisy; restarts=$(systemctl show -p NRestarts --value gc-context.service)
+for way in look slow open; do
+  floods=; for _ in 1 2 3; do as gc-noisy python3 /tmp/flood.py $way & floods="$floods $!"; done; sleep 1
+  for _ in 1 2 3 4; do ask > /tmp/a 2>/tmp/e || fail "no answer during the flood $way"; grep -q 'Backup finished' /tmp/a; sleep 0.5; done
+  systemctl start gc-context-renew.service || fail "no renewal during the flood $way"
+  for p in $floods; do kill -0 $p 2>/dev/null || fail "the flood $way was over too early"; done
+  wait $floods || true
+done
+[ "$(systemctl show -p NRestarts --value gc-context.service)" = "$restarts" ] || fail "the service ended during a flood"
+userdel gc-noisy; ok "While another account flooded it in three ways, the agent got every answer and the approval was renewed"
 
 refused 'already set up' "$gc" lab install -yes; ask >/dev/null; ok "A second setup was refused and changed nothing"
 as gc-context-agent sleep 60 & sleep 0.5

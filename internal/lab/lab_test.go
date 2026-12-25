@@ -423,9 +423,8 @@ func TestRefusalsLookTheSame(t *testing.T) {
 			t.Errorf("%v: %d", x, c)
 		}
 	}
-	for i := 0; i < maxParallel; i++ {
-		s.slots <- struct{}{}
-	}
+	s.fair, _ = paused()
+	spend(s.fair, -1, asking)
 	if c, _ := do("POST", "/v1/compile", "{}"); c != http.StatusTooManyRequests {
 		t.Fatal("no limit on parallel requests")
 	}
