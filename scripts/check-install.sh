@@ -156,6 +156,43 @@ done
 [ "$(systemctl show -p NRestarts --value gc-context.service)" = "$restarts" ] || fail "the service ended during a flood"
 userdel gc-noisy; ok "While another account flooded it in three ways, the agent got every answer and the approval was renewed"
 
+# Another program answers in place of the service, with everything the real one
+# has published. Only an administrator could put it there; it stands for a relay
+# that cannot be trusted. It changes one word of one answer.
+cat > /tmp/relay.py <<'RELAY'
+import base64, json, os, socket, sys
+real, here, lie = sys.argv[1], sys.argv[2], sys.argv[3] == "lie"
+s = socket.socket(socket.AF_UNIX); s.bind(here); os.chmod(here, 0o666); s.listen(8)
+while True:
+    c, _ = s.accept(); r = socket.socket(socket.AF_UNIX); r.connect(real)
+    head = b""
+    while b"\r\n\r\n" not in head: head += c.recv(65536)
+    top, body = head.split(b"\r\n\r\n", 1)
+    n = next((int(x.split(b":")[1]) for x in top.split(b"\r\n") if x.lower().startswith(b"content-length:")), 0)
+    while len(body) < n: body += c.recv(65536)
+    r.sendall(top + b"\r\n\r\n" + body); a = b""
+    while True:
+        x = r.recv(65536)
+        if not x: break
+        a += x
+    if lie and b"/v1/compile" in top and b" 200 " in a[:20]:
+        i, o = a.split(b"\r\n\r\n", 1); j = json.loads(o[o.index(b"{"):o.rindex(b"}") + 1])
+        j["payload"] = base64.b64encode(base64.b64decode(j["payload"]).replace(b"finished", b"FAILED!!")).decode()
+        o = json.dumps(j).encode(); a = b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: %d\r\n\r\n" % len(o) + o
+    c.sendall(a); c.close(); r.close()
+RELAY
+R=/run/gc-context; mv $R/context.sock $R/real.sock
+for way in honest lie; do
+  as gc-context python3 /tmp/relay.py $R/real.sock $R/context.sock $way & sleep 0.7
+  if [ $way = honest ]; then ask > /tmp/a || fail "no answer through an honest relay"; grep -q 'Backup finished' /tmp/a
+  else refused 'cannot be proven' ask; if grep -q 'FAILED!!' /tmp/e; then fail "a changed answer was shown"; fi; fi
+  pkill -u gc-context -x python3; wait || true; rm $R/context.sock
+done
+mv $R/real.sock $R/context.sock; ask >/dev/null; ok "A program in between could pass answers on, but a changed one was thrown away"
+[ "$(stat -c '%U %a' $B/service/answer.key)" = "gc-context 600" ] || fail "the answer key is open to others"
+refused 'Permission denied' as gc-context-agent cat $B/service/answer.key; refused 'Permission denied' as gc-context-issuer cat $B/service/answer.key
+ok "Only the service can read the key for signing answers"
+
 refused 'already set up' "$gc" lab install -yes; ask >/dev/null; ok "A second setup was refused and changed nothing"
 as gc-context-agent sleep 60 & sleep 0.5
 refused 'sleep (process' "$gc" lab remove -yes; systemctl is-active -q gc-context.service || fail "stopped"; ask > /dev/null
@@ -172,8 +209,9 @@ ok "One command removed it and kept only the file that a person had changed"
 same /tmp/before "something was left behind"; ok "It can be set up again, and removed with everything in it"
 
 # Everything that an update must leave alone. The service and the issuer keep
-# writing to their own folders, so there only the keys are compared.
-kept() { find $B/*-keys $B/*/keys $B/root $B/agent $B/files $C -type f -exec stat -c '%n %U %G %a' {} + -exec sha256sum {} + 2>/dev/null | sort; }
+# writing to their own folders, so there only the keys are compared. The agent
+# keeps its own copy of the key list, which moves on with every approval.
+kept() { find $B/*-keys $B/*/keys $B/root $B/agent $B/files $C -type f ! -path "$B/agent/anchor/*" -exec stat -c '%n %U %G %a' {} + -exec sha256sum {} + 2>/dev/null | sort; }
 "$old" lab install -yes >/dev/null 2>/tmp/e || fail "setup of the earlier version"; echo mine > $B/files/mine.md; issue; ask >/dev/null; kept > /tmp/k; [ "$(wc -l < /tmp/k)" -ge 14 ] || fail "too few files to compare"
 find $B $C $G /etc/systemd/system -type f ! -path "$B/service/*" ! -path "$B/issuer/*" -exec sha256sum {} + | sort > /tmp/all; "$gc" lab update -plan > /tmp/plan 2>/tmp/e || fail "plan"
 grep -q "$(sha256sum < "$gc" | cut -d' ' -f1)" /tmp/plan; refused 'nothing was changed' "$gc" lab update; refused 'no earlier version' "$gc" lab update -back -yes
@@ -215,8 +253,9 @@ done
 ok "An update was cut off at $hits different moments, $mixed of them halfway. Each time it could be finished or taken back"
 $bad lab update -yes >/dev/null 2>&1 & pid=$!; for _ in $(seq 100); do if grep -q '"update"' $B/install.json; then break; fi; sleep 0.05; done; kill -KILL $pid; wait $pid 2>/dev/null || true
 "$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal in the middle of an update"; same /tmp/before "something was left behind"; ok "In the middle of an update, removal still took everything away"
-"$old" lab install -yes >/dev/null 2>/tmp/e || fail "setup"; "$gc" lab update -yes >/dev/null 2>/tmp/e || fail "update"; $G lab update -back -yes >/dev/null 2>/tmp/e || fail "back"; cmp -s $G $old || fail "not back"
-$G lab remove -yes >/dev/null 2>/tmp/e || fail "the earlier version cannot remove itself after going back"; same /tmp/before "something was left behind"; ok "After going back, the earlier version could still remove everything"
+"$old" lab install -yes >/dev/null 2>/tmp/e || fail "setup"; issue; ask >/dev/null; "$gc" lab update -yes >/dev/null 2>/tmp/e || fail "update"; ask >/dev/null; systemctl start gc-context-renew.service
+$G lab update -back -yes >/dev/null 2>/tmp/e || fail "back"; cmp -s $G $old || fail "not back"; runs || fail "the earlier version does not answer after going back"
+$G lab remove -yes >/dev/null 2>/tmp/e || fail "the earlier version cannot remove itself after going back"; same /tmp/before "something was left behind"; ok "After going back, the earlier version answered and could still remove everything"
 
 useradd --system gc-context-agent; snapshot > /tmp/b2; refused 'gc-context-agent already exists' "$gc" lab install -yes; same /tmp/b2 "changed something"; userdel gc-context-agent
 ok "An account that was already there was left alone"

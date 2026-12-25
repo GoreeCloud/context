@@ -56,7 +56,7 @@ The search finds words, not meanings. "Where is the tap?" finds a file that says
 | `issuer.key` | `issue`, and changing a catalog, acquisition or authority key |
 | `root.key` | `rotate` and `retire`, together with the file for the key being changed |
 
-`serve` and `status` need none of them.
+`serve` and `status` need none of them. The key with which the service signs its answers is `answer.key` in the home folder. The service makes it by itself.
 
 You can keep `root.key` on a USB drive. Everything except `rotate` and `retire` works without it. To use it again, copy it back and make it private:
 
@@ -99,7 +99,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.12 | Edition: 0.1.0 development | Last edited: 2026-12-25T00:53:01+00:00
+Document revision: rev.13 | Edition: 0.1.0 development | Last edited: 2026-12-25T10:49:22+00:00
 
 ## Connecting an AI program
 
@@ -194,6 +194,19 @@ A script cannot type yes. It passes the code that `review` printed, and that wor
 ```
 
 Copy the code only after a person has read the review. A script that fetches the code by itself approves without anyone looking.
+
+## When an answer cannot be proven
+
+"The answer cannot be proven to come from this Context" means that something changed, replaced or repeated what the service sent. Nothing of it was used. If it happens more than once, stop asking and find out what sits between this account and the service.
+
+"The keys of this Context were replaced in a way that this account did not see" can happen when an account has not asked for a long time. Compare the root key first, then agree:
+
+```bash
+./gc-context lab status -home ~/ctxlab-service
+./gc-context lab pin -home ~/ctxlab-agent
+```
+
+The agent's folder must be writable for the agent's account, because it keeps its copy of the key list there.
 
 ## When Context says it is busy
 

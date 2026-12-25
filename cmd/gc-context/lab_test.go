@@ -164,7 +164,41 @@ func TestLabSplitCommands(t *testing.T) {
 	must("forget", "-home", p("issuer"), "-keys", p("keys"), "-role", "catalog", "-key", c.Retired[0])
 	must("deliver", "-home", p("root"))
 	must("ask", "-home", p("agent"), "-agent-key-file", p("keys/agent.key"))
-	for _, bad := range [][]string{{"split", "-home", p("service"), "-duty", "agent", "-to", p("again")}, {"rotate", "-home", p("root"), "-keys", p("keys"), "-role", "agent"}, {"approve", "-home", p("root"), "-keys", p("keys"), "-role", "catalog"}, {"forget", "-home", p("issuer"), "-keys", p("keys"), "-role", "catalog"}, {"deliver", "-home", p("agent")}, {"serve", "-home", p("agent")}, {"status", "-home", p("agent")}} {
+	// The agent's folder already trusts the root key. Take that away.
+	if out := must("pin", "-home", p("agent")); !strings.Contains(out, "already trusts") {
+		t.Fatal(out)
+	}
+	var s struct {
+		Root string `json:"root_key"`
+	}
+	if e = json.Unmarshal([]byte(must("status", "-home", p("service"))), &s); e != nil || len(s.Root) != 64 {
+		t.Fatal(s, e)
+	}
+	if e = os.RemoveAll(p("agent/anchor")); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = call("pin", "-home", p("agent"), "-root", strings.Repeat("0", 64)); e == nil || !strings.Contains(e.Error(), "different root key") {
+		t.Fatal(e)
+	}
+	if _, e = os.Lstat(p("agent/anchor")); e == nil {
+		t.Fatal("a refused pin left something behind")
+	}
+	for _, answer := range []string{"no\n", "yes", ""} {
+		var out, notes bytes.Buffer
+		if e = labCommand([]string{"pin", "-home", p("agent")}, strings.NewReader(answer), &out, &notes); e == nil || !strings.Contains(notes.String(), "so far: none") || !strings.Contains(notes.String(), s.Root) {
+			t.Fatal(answer, e, notes.String())
+		}
+	}
+	var out bytes.Buffer
+	if e = labCommand([]string{"pin", "-home", p("agent")}, strings.NewReader("yes\n"), &out, io.Discard); e != nil || !strings.Contains(out.String(), s.Root) {
+		t.Fatal(e, out.String())
+	}
+	if e = os.RemoveAll(p("agent/anchor")); e != nil {
+		t.Fatal(e)
+	}
+	must("pin", "-home", p("agent"), "-root", s.Root)
+	must("ask", "-home", p("agent"), "-agent-key-file", p("keys/agent.key"))
+	for _, bad := range [][]string{{"split", "-home", p("service"), "-duty", "agent", "-to", p("again")}, {"rotate", "-home", p("root"), "-keys", p("keys"), "-role", "agent"}, {"approve", "-home", p("root"), "-keys", p("keys"), "-role", "catalog"}, {"forget", "-home", p("issuer"), "-keys", p("keys"), "-role", "catalog"}, {"deliver", "-home", p("agent")}, {"serve", "-home", p("agent")}, {"status", "-home", p("agent")}, {"pin", "-home", p("issuer")}, {"pin", "-home", p("service")}} {
 		if _, e := call(bad...); e == nil {
 			t.Errorf("accepted %v", bad)
 		}

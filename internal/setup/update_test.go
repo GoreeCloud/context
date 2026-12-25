@@ -192,7 +192,7 @@ func TestEveryFailedUpdateGoesBack(t *testing.T) {
 			}
 		case strings.Contains(e.Error(), "The earlier version is back and running"):
 			back++
-			if f.commands[len(f.commands)-1] != "systemctl restart "+timer || f.ran(restart) == 0 {
+			if f.commands[len(f.commands)-1] != "systemctl start "+renewal || f.ran(restart) == 0 {
 				t.Errorf("step %d: %v", i, f.commands)
 			}
 		default:
@@ -451,6 +451,83 @@ func TestUpdateKeepsWhatWorked(t *testing.T) {
 	}
 	if said, e := f.Update(context.Background()); e != nil || !strings.Contains(said, `"assistant\n (process 7)" still uses`) {
 		t.Fatal(said, e)
+	}
+}
+
+// Going back by hand to a version that does not work must not end in nothing.
+func TestBackIsCarefulToo(t *testing.T) {
+	ready := func() (*fake, map[string]string) {
+		f := earlier(t)
+		if _, e := f.Update(context.Background()); e != nil {
+			t.Fatal(e)
+		}
+		f.fresh("program 2")
+		return f, f.contents()
+	}
+	good, _ := ready()
+	if _, e := good.Back(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	stayed := 0
+	for i := 1; i <= good.calls; i++ {
+		f, before := ready()
+		f.failAt = i
+		_, e := f.Back(context.Background())
+		switch {
+		case e == nil:
+			if f.text(program) != "program" {
+				t.Errorf("step %d: said it went back", i)
+			}
+			continue
+		case strings.Contains(e.Error(), "nothing was changed"):
+		case strings.Contains(e.Error(), "The newer version is back and running"):
+			stayed++
+			if f.ran(restart) == 0 {
+				t.Errorf("step %d: %v", i, f.commands)
+			}
+		default:
+			t.Errorf("step %d: %v", i, e)
+		}
+		if !maps.Equal(before, f.contents()) {
+			t.Errorf("step %d: %v: files differ", i, e)
+		}
+		// It can be tried again.
+		f.fresh("program 2")
+		if _, e = f.Back(context.Background()); e != nil || f.text(program) != "program" {
+			t.Errorf("step %d: again: %v", i, e)
+		}
+	}
+	if stayed < 6 {
+		t.Fatal(stayed)
+	}
+	// The earlier version never answers, for example because it cannot read
+	// something that was written since.
+	f, before := ready()
+	run := f.run
+	f.run = func(ctx context.Context, name string, args ...string) error {
+		if name+" "+strings.Join(args, " ") == restart && f.text(program) == "program" {
+			return errFake
+		}
+		return run(ctx, name, args...)
+	}
+	if _, e := f.Back(context.Background()); e == nil || !strings.Contains(e.Error(), "the earlier version did not work") || !maps.Equal(before, f.contents()) {
+		t.Fatal(e)
+	}
+	// It answers, but it cannot renew the approval, which would end in minutes.
+	f, before = ready()
+	f.failWhen = func(c string) bool { return c == "systemctl start "+renewal && f.text(program) == "program" }
+	if _, e := f.Back(context.Background()); e == nil || !strings.Contains(e.Error(), "cannot be renewed") || !strings.Contains(e.Error(), "newer version is back") || !maps.Equal(before, f.contents()) {
+		t.Fatal(e)
+	}
+	// And when nothing works at all, the way back is still there.
+	f, _ = ready()
+	f.failOn = "ping"
+	if _, e := f.Back(context.Background()); e == nil || !strings.Contains(e.Error(), "could not be brought back either") || !f.exists(oldRecord) {
+		t.Fatal(e)
+	}
+	f.fresh("program 2")
+	if _, e := f.Back(context.Background()); e != nil || f.text(program) != "program" {
+		t.Fatal(e)
 	}
 }
 

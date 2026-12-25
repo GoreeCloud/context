@@ -36,7 +36,7 @@ import (
 const (
 	socketName  = "context.sock"
 	maxRequest  = 64 * 1024
-	maxResponse = 2 * 1024 * 1024
+	maxResponse = 3 * 1024 * 1024 // A signed answer carries its content encoded.
 )
 
 // ErrRefused is all an agent learns when a request is not served.
@@ -55,10 +55,11 @@ type service struct {
 	files  *localsource.Backend
 	clock  func() time.Time
 	fair   *fair
+	key    ed25519.PrivateKey // Signs answers.
 }
 
-// Handler serves requests using public keys and published documents only. It
-// never opens the key store.
+// Handler serves requests using public keys and published documents. The only
+// private key it has is the one for its answers.
 func (h *Home) handler(clock func() time.Time) (*service, error) {
 	if h.cfg.Duty != "" {
 		return nil, fmt.Errorf("this folder belongs to the %s; serve needs the service's folder", h.cfg.Duty)
@@ -75,7 +76,11 @@ func (h *Home) handler(clock func() time.Time) (*service, error) {
 	if e != nil {
 		return nil, errors.New("the source folder cannot be opened")
 	}
-	return &service{home: h, anchor: a, ledger: l, files: f, clock: clock, fair: newFair()}, nil
+	k, e := h.answerKey()
+	if e != nil {
+		return nil, e
+	}
+	return &service{home: h, key: k, anchor: a, ledger: l, files: f, clock: clock, fair: newFair()}, nil
 }
 
 func reply(w http.ResponseWriter, code int, v any) {
@@ -117,6 +122,15 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, http.StatusOK, k)
+	case r.URL.Path == "/v1/key-changes" && r.Method == http.MethodGet:
+		reply(w, http.StatusOK, keyChanges{s.home.changes()})
+	case r.URL.Path == "/v1/answer-key" && r.Method == http.MethodGet:
+		k, e := proveAnswerKey(s.key)
+		if e != nil {
+			reply(w, http.StatusServiceUnavailable, map[string]string{"error": "no answer key"})
+			return
+		}
+		reply(w, http.StatusOK, k)
 	case r.URL.Path == "/v1/keys" && r.Method == http.MethodPost:
 		s.write(w, r, maxKeyList, s.acceptKeys)
 	case r.URL.Path == "/v1/publish" && r.Method == http.MethodPost:
@@ -153,7 +167,17 @@ func (s *service) acceptKeys(raw []byte) error {
 	if now, e := s.anchor.Signed(); e == nil && sameKeys(now, next) {
 		return nil
 	}
-	return s.anchor.Update(next, s.clock())
+	before, e := s.anchor.Current()
+	if e != nil {
+		return e
+	}
+	if e = s.anchor.Update(next, s.clock()); e != nil {
+		return e
+	}
+	if after, e := s.anchor.Current(); e == nil && !anchor.SameRoots(before, after) {
+		s.home.remember(next)
+	}
+	return nil
 }
 
 func (s *service) acceptBundle(raw []byte) error {
@@ -169,8 +193,8 @@ func (s *service) acceptBundle(raw []byte) error {
 	return s.home.save(b, s.clock())
 }
 
-func (s *service) compile(w http.ResponseWriter, r *http.Request) (compiler.Package, error) {
-	var none compiler.Package
+func (s *service) compile(w http.ResponseWriter, r *http.Request) (trust.Envelope, error) {
+	var none trust.Envelope
 	raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, maxRequest))
 	if e != nil {
 		return none, ErrRefused
@@ -179,8 +203,8 @@ func (s *service) compile(w http.ResponseWriter, r *http.Request) (compiler.Pack
 	if strictjson.Decode(raw, &req) != nil {
 		return none, ErrRefused
 	}
-	b, _, e := s.home.published()
-	if e != nil {
+	b, d, e := s.home.published()
+	if e != nil || !s.named(d) {
 		return none, ErrRefused
 	}
 	v, e := s.anchor.Verifier(b.Head, s.home.scope(), req, s.ledger, s.clock())
@@ -195,7 +219,11 @@ func (s *service) compile(w http.ResponseWriter, r *http.Request) (compiler.Pack
 	if e != nil {
 		return none, ErrRefused
 	}
-	return p, nil
+	out, e := s.answer(req, d.CatalogDigest, p)
+	if e != nil {
+		return none, ErrRefused
+	}
+	return out, nil
 }
 
 // listen opens a Unix socket inside the private home. There is no TCP listener.
@@ -314,23 +342,22 @@ func (h *Home) call(ctx context.Context, method, path string, body []byte, out a
 	return nil
 }
 
-// agentKey unlocks the current agent key with the agent's own unlock file.
-func (h *Home) agentKey(ctx context.Context, file string) (ed25519.PrivateKey, error) {
-	s, e := h.store(agentDuty, file)
+// sign builds one fresh request as the lab's agent. Before that it checks who may
+// answer it.
+func (h *Home) sign(ctx context.Context, agentFile, destination, platform, words string, budget int, now time.Time) (question, error) {
+	var none question
+	s, e := h.store(agentDuty, agentFile)
 	if e != nil {
-		return nil, e
+		return none, e
 	}
-	set, e := h.keySet(ctx)
+	a, set, e := h.follow(ctx, now)
 	if e != nil {
-		return nil, e
+		return none, e
 	}
-	return h.signer(s, set, keystore.Agent)
-}
-
-// sign builds one fresh request as the lab's agent.
-func (h *Home) sign(ctx context.Context, agentFile, destination, platform, question string, budget int, now time.Time) (trust.Envelope, error) {
-	var none trust.Envelope
-	key, e := h.agentKey(ctx, agentFile)
+	if set.ExpiresAt <= now.Unix() {
+		return none, errOldKeys
+	}
+	key, e := h.signer(s, set, keystore.Agent)
 	if e != nil {
 		return none, e
 	}
@@ -338,12 +365,24 @@ func (h *Home) sign(ctx context.Context, agentFile, destination, platform, quest
 	if e = h.call(ctx, http.MethodGet, "/v1/current", nil, &cur); e != nil {
 		return none, e
 	}
+	answers, digest, e := a.Answering(cur.Head, h.scope(), now)
+	if errors.Is(e, anchor.ErrNoAnswerKey) {
+		return none, errOldPointer
+	}
+	if e != nil {
+		// A pointer that is simply over means that nothing is approved now.
+		var d anchor.Head
+		if strictjson.Decode(cur.Head.Payload, &d) == nil && d.ExpiresAt <= now.Unix() {
+			return none, ErrRefused
+		}
+		return none, ErrUnproven
+	}
 	nonce := make([]byte, 32)
 	if _, e = rand.Read(nonce); e != nil {
 		return none, errors.New("no random source")
 	}
 	n := now.Unix()
-	raw, e := json.Marshal(trust.RequestPayload{Audience: audience, CatalogDigest: cur.Digest, Nonce: hex.EncodeToString(nonce), IssuedAt: n, ExpiresAt: n + 60, Request: resolver.Request{Principal: h.cfg.Principal, Destination: destination, Workspace: h.cfg.Workspace, Project: h.cfg.Project, Platform: platform, Budget: budget, Question: question}})
+	raw, e := json.Marshal(trust.RequestPayload{Audience: audience, CatalogDigest: digest, Nonce: hex.EncodeToString(nonce), IssuedAt: n, ExpiresAt: n + 60, Request: resolver.Request{Principal: h.cfg.Principal, Destination: destination, Workspace: h.cfg.Workspace, Project: h.cfg.Project, Platform: platform, Budget: budget, Question: words}})
 	if e != nil {
 		return none, errors.New("the request cannot be encoded")
 	}
@@ -351,49 +390,50 @@ func (h *Home) sign(ctx context.Context, agentFile, destination, platform, quest
 	if e != nil {
 		return none, errors.New("the request cannot be signed")
 	}
-	return env, nil
+	return question{Request: env, Answer: answers}, nil
 }
 
-func (h *Home) send(ctx context.Context, env trust.Envelope) (compiler.Package, error) {
-	var p compiler.Package
-	raw, e := json.Marshal(env)
+func (h *Home) send(ctx context.Context, q question) (compiler.Package, error) {
+	raw, e := json.Marshal(q.Request)
 	if e != nil {
-		return p, errors.New("the request cannot be encoded")
+		return compiler.Package{}, errors.New("the request cannot be encoded")
 	}
-	if e = h.call(ctx, http.MethodPost, "/v1/compile", raw, &p); e != nil {
+	var got trust.Envelope
+	if e = h.call(ctx, http.MethodPost, "/v1/compile", raw, &got); e != nil {
 		return compiler.Package{}, e
 	}
-	return p, nil
+	return q.check(got)
 }
 
 // Ask signs a request as the lab's agent and returns the service's answer. With
 // a question, only the matching parts of the files come back. Rules stay whole.
-func (h *Home) Ask(ctx context.Context, agentFile, destination, question string, budget int, now time.Time) (compiler.Package, error) {
-	return h.exchange(ctx, func(ctx context.Context) (trust.Envelope, error) {
-		return h.sign(ctx, agentFile, destination, h.cfg.Platform, question, budget, now)
+func (h *Home) Ask(ctx context.Context, agentFile, destination, words string, budget int, now time.Time) (compiler.Package, error) {
+	return h.exchange(ctx, func(ctx context.Context) (question, error) {
+		return h.sign(ctx, agentFile, destination, h.cfg.Platform, words, budget, now)
 	})
 }
 
 // exchange sends one signed request. A request names the catalog it was made
-// for, and a renewal can put a newer one in its place on the way. Then, and only
-// then, a refusal is followed by one new request.
-func (h *Home) exchange(ctx context.Context, sign func(context.Context) (trust.Envelope, error)) (compiler.Package, error) {
+// for, and a renewal can put a newer one in its place on the way. Then a refusal
+// is followed by one new request. The same goes for something that cannot be
+// proven, because two programs under one account can overtake each other.
+func (h *Home) exchange(ctx context.Context, sign func(context.Context) (question, error)) (compiler.Package, error) {
 	for again := false; ; again = true {
-		env, e := sign(ctx)
-		if e != nil {
-			return compiler.Package{}, e
+		q, e := sign(ctx)
+		var p compiler.Package
+		if e == nil {
+			p, e = h.send(ctx, q)
 		}
-		p, e := h.send(ctx, env)
-		if again || !errors.Is(e, ErrRefused) || !h.overtaken(ctx, env) {
+		if again || !errors.Is(e, ErrUnproven) && (!errors.Is(e, ErrRefused) || !h.overtaken(ctx, q)) {
 			return p, e
 		}
 	}
 }
 
-// overtaken reports whether a newer catalog is in force than the one a request
+// overtaken reports whether another catalog is in force than the one a request
 // was made for.
-func (h *Home) overtaken(ctx context.Context, env trust.Envelope) bool {
+func (h *Home) overtaken(ctx context.Context, q question) bool {
 	var r trust.RequestPayload
 	var now current
-	return strictjson.Decode(env.Payload, &r) == nil && h.call(ctx, http.MethodGet, "/v1/current", nil, &now) == nil && now.Digest != r.CatalogDigest
+	return strictjson.Decode(q.Request.Payload, &r) == nil && h.call(ctx, http.MethodGet, "/v1/current", nil, &now) == nil && now.Digest != r.CatalogDigest
 }

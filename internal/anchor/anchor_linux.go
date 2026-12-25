@@ -86,8 +86,10 @@ type Head struct {
 	Sequence         int64  `json:"sequence"`
 	CatalogDigest    string `json:"catalog_digest"`
 	AcquisitionKeyID string `json:"acquisition_key_id,omitempty"`
-	IssuedAt         int64  `json:"issued_at"`
-	ExpiresAt        int64  `json:"expires_at"`
+	// AnswerKey is the public key with which the service signs its answers.
+	AnswerKey []byte `json:"answer_key,omitempty"`
+	IssuedAt  int64  `json:"issued_at"`
+	ExpiresAt int64  `json:"expires_at"`
 }
 
 type mark struct {
@@ -204,7 +206,7 @@ func SignKeySet(k KeySet, roots ...ed25519.PrivateKey) (SignedKeySet, error) {
 }
 
 func (h Head) valid() bool {
-	return name(h.Audience) && name(h.Scope.Workspace) && name(h.Scope.Project) && (h.Scope.Platform == "" || name(h.Scope.Platform)) && h.KeySetVersion >= 1 && h.Sequence >= 1 && digestOK(h.CatalogDigest) && (h.AcquisitionKeyID == "" || digestOK(h.AcquisitionKeyID)) && h.IssuedAt > 0 && h.ExpiresAt > h.IssuedAt && h.ExpiresAt-h.IssuedAt <= MaxHeadLifetime
+	return name(h.Audience) && name(h.Scope.Workspace) && name(h.Scope.Project) && (h.Scope.Platform == "" || name(h.Scope.Platform)) && h.KeySetVersion >= 1 && h.Sequence >= 1 && digestOK(h.CatalogDigest) && (h.AcquisitionKeyID == "" || digestOK(h.AcquisitionKeyID)) && (len(h.AnswerKey) == 0 || len(h.AnswerKey) == ed25519.PublicKeySize) && h.IssuedAt > 0 && h.ExpiresAt > h.IssuedAt && h.ExpiresAt-h.IssuedAt <= MaxHeadLifetime
 }
 
 // SignHead uses the same key that signed the named catalog.
@@ -304,6 +306,52 @@ func (a *Anchor) Update(s SignedKeySet, now time.Time) error {
 	}
 	st.KeySet = s
 	return a.save(st, false)
+}
+
+// CatchUp does the same as Update for someone who missed changes of the root key.
+// Each step must be signed by a root that is trusted at that point and by one of
+// its own. Steps that prove nothing are passed over. Only the last set has to be
+// in force now, and only that one is stored.
+func (a *Anchor) CatchUp(steps []SignedKeySet, last SignedKeySet, now time.Time) error {
+	if a == nil || now.IsZero() {
+		return ErrUntrusted
+	}
+	next, e := decode(last, a.audience)
+	if e != nil || !next.fresh(now.Unix()) {
+		return ErrUntrusted
+	}
+	unlock, e := statefile.Lock(a.dir, lockName)
+	if e != nil {
+		return ErrUntrusted
+	}
+	defer unlock()
+	st, at, e := a.load()
+	if e != nil {
+		return ErrUntrusted
+	}
+	for _, s := range steps {
+		if k, e := decode(s, a.audience); e == nil && k.Version > at.Version && k.Version < next.Version && signedBy(s, at.Roots) && signedBy(s, k.Roots) {
+			at = k
+		}
+	}
+	if next.Version <= at.Version || !signedBy(last, at.Roots) || !signedBy(last, next.Roots) {
+		return ErrUntrusted
+	}
+	st.KeySet = last
+	return a.save(st, false)
+}
+
+// SameRoots reports whether two key sets are signed by the same root keys.
+func SameRoots(a, b KeySet) bool {
+	if len(a.Roots) != len(b.Roots) {
+		return false
+	}
+	for i := range a.Roots {
+		if string(a.Roots[i]) != string(b.Roots[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // Current returns the trusted key set for inspection, even after it expires.
@@ -423,6 +471,36 @@ func (a *Anchor) Check(head trust.Envelope, want Scope, now time.Time) error {
 	}
 	_, _, _, e := a.accept(head, want, now, false)
 	return e
+}
+
+// ErrNoAnswerKey means that a head is in order but names no answer key.
+var ErrNoAnswerKey = errors.New("the head names no answer key")
+
+// Answering accepts a head, records it, and returns the key that must have
+// signed the answers for its catalog. A key that already has another job is
+// refused.
+func (a *Anchor) Answering(head trust.Envelope, want Scope, now time.Time) (ed25519.PublicKey, string, error) {
+	if a == nil || now.IsZero() {
+		return nil, "", ErrUntrusted
+	}
+	h, _, k, e := a.accept(head, want, now, true)
+	if e != nil {
+		return nil, "", ErrUntrusted
+	}
+	if len(h.AnswerKey) == 0 {
+		return nil, "", ErrNoAnswerKey
+	}
+	for _, r := range k.Roots {
+		if string(r) == string(h.AnswerKey) {
+			return nil, "", ErrUntrusted
+		}
+	}
+	for _, x := range k.Keys {
+		if string(x.Public) == string(h.AnswerKey) {
+			return nil, "", ErrUntrusted
+		}
+	}
+	return h.AnswerKey, h.CatalogDigest, nil
 }
 
 // CheckPublication reports whether a head, its catalog and its source lists

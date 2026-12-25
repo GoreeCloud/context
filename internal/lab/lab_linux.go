@@ -2,7 +2,7 @@
 
 // Package lab joins the Context parts on one machine for trying them out. The
 // root, the issuer and the agent each have their own encrypted key store and
-// their own unlock file, and the service has none. All of it still belongs to
+// their own unlock file. The service has only the key that signs its answers. All of it still belongs to
 // one operating system account. A real deployment must also use separate
 // accounts and keep the root key offline.
 package lab
@@ -506,7 +506,11 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 	if _, prev, e := h.currentHead(ctx); e == nil && prev.Sequence >= seq {
 		seq = prev.Sequence + 1
 	}
-	head, e := anchor.SignHead(private[keystore.Catalog], anchor.Head{Audience: audience, Scope: h.scope(), KeySetVersion: set.Version, Sequence: seq, CatalogDigest: digest, AcquisitionKeyID: keystore.ID(private[keystore.Acquisition].Public().(ed25519.PublicKey)), IssuedAt: n, ExpiresAt: n + headLife})
+	answers, e := h.answerPublic(ctx)
+	if e != nil {
+		return none, e
+	}
+	head, e := anchor.SignHead(private[keystore.Catalog], anchor.Head{Audience: audience, Scope: h.scope(), KeySetVersion: set.Version, Sequence: seq, CatalogDigest: digest, AcquisitionKeyID: keystore.ID(private[keystore.Acquisition].Public().(ed25519.PublicKey)), AnswerKey: answers, IssuedAt: n, ExpiresAt: n + headLife})
 	if e != nil {
 		return none, errors.New("the catalog pointer cannot be signed")
 	}
@@ -674,6 +678,7 @@ func (h *Home) change(keys string, r keystore.Role, now time.Time, edit func(*ke
 type Status struct {
 	KeyListVersion int64          `json:"key_list_version"`
 	KeyListExpires string         `json:"key_list_expires"`
+	RootKey        string         `json:"root_key"`
 	Keys           map[string]int `json:"keys"`
 	Sequence       int64          `json:"sequence,omitempty"`
 	ServeUntil     string         `json:"serve_until,omitempty"`
@@ -688,7 +693,7 @@ func (h *Home) Status(now time.Time) (Status, error) {
 	if e != nil {
 		return Status{}, e
 	}
-	s := Status{KeyListVersion: k.Version, KeyListExpires: time.Unix(k.ExpiresAt, 0).UTC().Format(time.RFC3339), Keys: map[string]int{"root": len(k.Roots)}}
+	s := Status{KeyListVersion: k.Version, KeyListExpires: time.Unix(k.ExpiresAt, 0).UTC().Format(time.RFC3339), RootKey: keystore.ID(k.Roots[0]), Keys: map[string]int{"root": len(k.Roots)}}
 	for _, x := range k.Keys {
 		s.Keys[string(x.Role)]++
 	}

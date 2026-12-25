@@ -32,17 +32,19 @@ type job struct {
 	Destination, Platform      string
 	Budget                     int
 	Env                        trust.Envelope
+	Question                   question
 	Raw                        []byte
 	Paths                      []string
 }
 type outcome struct {
-	Err     string
-	Refused bool
-	Package compiler.Package
-	Env     trust.Envelope
-	Raw     []byte
-	Change  Change
-	Probes  []string
+	Err      string
+	Refused  bool
+	Package  compiler.Package
+	Env      trust.Envelope
+	Question question
+	Raw      []byte
+	Change   Change
+	Probes   []string
 }
 
 func do(j job) (o outcome) {
@@ -75,9 +77,9 @@ func do(j job) (o outcome) {
 	case "ask":
 		o.Package, e = h.Ask(ctx, agent, j.Destination, "", j.Budget, time.Now())
 	case "sign":
-		o.Env, e = h.sign(ctx, agent, j.Destination, j.Platform, "", j.Budget, time.Now())
+		o.Question, e = h.sign(ctx, agent, j.Destination, j.Platform, "", j.Budget, time.Now())
 	case "send":
-		o.Package, e = h.send(ctx, j.Env)
+		o.Package, e = h.send(ctx, j.Question)
 	case "rotate":
 		o.Change, e = h.Rotate(j.Keys, keystore.Role(j.Role), time.Now())
 	case "retire":
@@ -213,12 +215,12 @@ func (a apart) ask(destination string, budget int) (compiler.Package, error) {
 	o, e := a.do("agent", job{Op: "ask", Destination: destination, Budget: budget})
 	return o.Package, e
 }
-func (a apart) sign(destination, platform string) (trust.Envelope, error) {
+func (a apart) sign(destination, platform string) (question, error) {
 	o, e := a.do("agent", job{Op: "sign", Destination: destination, Platform: platform, Budget: 4096})
-	return o.Env, e
+	return o.Question, e
 }
-func (a apart) send(env trust.Envelope) (compiler.Package, error) {
-	o, e := a.do("agent", job{Op: "send", Env: env})
+func (a apart) send(q question) (compiler.Package, error) {
+	o, e := a.do("agent", job{Op: "send", Question: q})
 	return o.Package, e
 }
 func (a apart) rotate(r keystore.Role) error {
