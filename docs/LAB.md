@@ -99,7 +99,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.13 | Edition: 0.1.0 development | Last edited: 2026-12-25T10:49:22+00:00
+Document revision: rev.14 | Edition: 0.1.0 development | Last edited: 2026-12-25T15:24:03+00:00
 
 ## Connecting an AI program
 
@@ -244,6 +244,37 @@ Your keys, approval, policy and files stay. If the new version does not work, th
 ```bash
 sudo gc-context lab update -back
 ```
+
+## Backup and restore
+
+Save your files and the policy in one encrypted file, on another drive:
+
+```bash
+sudo gc-context lab backup -to /path/to/drive/context.backup -key /path/to/usb/backup.key
+```
+
+The first time, this makes the key file. Later backups use the same one. Keep it away from the backups: whoever has both can read your files, and without it nobody can, not even you. A backup never replaces an earlier one, so give each a new name.
+
+Check a backup now and then. This opens it, checks all of it and lists the files. It needs no administrator, only the right to read both files:
+
+```bash
+gc-context lab backup -check /path/to/drive/context.backup -key /path/to/usb/backup.key
+```
+
+To restore, use a machine on which Context is not set up. Look first:
+
+```bash
+sudo ./gc-context lab restore -from /path/to/drive/context.backup -key /path/to/usb/backup.key -plan
+sudo ./gc-context lab restore -from /path/to/drive/context.backup -key /path/to/usb/backup.key
+```
+
+Afterwards, look at the files and approve them again, and connect AI programs again. The command prints how.
+
+**What is not in a backup:** private keys, the approval and the memory of used questions. An old backup would otherwise bring back a key that you had revoked, or serve old files that nobody looked at. So restoring makes new keys and approves nothing.
+
+**What Context cannot know:** on an empty machine, nothing shows that a newer backup exists. Check the date that the command prints.
+
+## Taking the service away
 
 To take everything away:
 
