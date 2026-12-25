@@ -189,6 +189,26 @@ func Compile(p Policy, records []Record) (Package, error) {
 	return out, nil
 }
 
+// shortFile is how long the best matching file may be, in bytes, to be given
+// whole. That is about 250 tokens.
+const shortFile = 1000
+
+// complete gives the best matching record whole when it is short and still fits.
+// A question can ask for two things and share words with only one of them, and a
+// model that is not told what is missing makes it up. Only the best record is
+// completed, and only after every matching part had its turn, so nothing that
+// matches is left out for it.
+func complete(out *Package, p Policy, content string, taken map[int][]search.Passage, best int) {
+	had := 0
+	for _, f := range taken[best] {
+		had += len(f.Content)
+	}
+	if more := len(content) - had; len(content) <= shortFile && more <= p.ContentBudget-out.ContentBytes {
+		taken[best] = []search.Passage{{Text: best, Content: content, Whole: true}}
+		out.ContentBytes += more
+	}
+}
+
 // addMatching adds the parts of eligible optional records that fit the question.
 // The best parts get the space first. Then each record's parts are put in their
 // own order, with the best record first.
@@ -211,6 +231,9 @@ func addMatching(out *Package, p Policy, records []Record) {
 		}
 		taken[f.Text] = append(taken[f.Text], f)
 		out.ContentBytes += len(f.Content)
+	}
+	if len(order) > 0 {
+		complete(out, p, records[order[0]].Content, taken, order[0])
 	}
 	for _, i := range order {
 		sort.Slice(taken[i], func(a, b int) bool { return taken[i][a].Start < taken[i][b].Start })

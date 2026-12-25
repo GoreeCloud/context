@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.21 | Edition: 0.1.0 development | Last edited: 2026-12-25T10:49:22+00:00
+Document revision: rev.22 | Edition: 0.1.0 development | Last edited: 2026-12-25T19:25:02+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -360,3 +360,19 @@ Limits:
 - A file that repeats many words can push others down. The limit of 4 parts for each file softens this.
 - A part can miss context that stands elsewhere in its file.
 - Search does not make text safe. A planted order in a matching part still reaches the AI, marked as a quote.
+
+## A short file comes whole
+
+With a question, the file that fits best is given whole if it is at most 1,000 bytes and there is still room after all matching parts. Before, a question for two things could get half an answer: "When is our Cedar Lake trip, and what should we bring?" found the dates, but not the list under "Packing", because that shares no word with the question. A small model then made up what to bring.
+
+Only the best file is completed, only from the files that the asker may read anyway, and never in place of a part that matches. It does not help when the missing part is in another file or in a longer one.
+
+Evidence, with the same 12 made-up files and questions, at a limit of 4,096 bytes:
+
+| Questions | Answer found before | Now | Bytes for each question, before and now |
+| --- | --- | --- | --- |
+| 30 that share words with the files | 30 | 30 | 253, 401 |
+| 15 that avoid the words of the files on purpose | 3 | 4 | 189, 292 |
+| 6 that ask for two things | 5 | 6 | |
+
+The six questions were written for this change, by the same person who wrote the files.
