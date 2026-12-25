@@ -55,13 +55,20 @@ ask() { as gc-context-agent $G lab ask -home $B/agent -agent-key-file $B/agent-k
 # account tools leave a lock file when they are killed, and clear it when they
 # are used again. Killed a moment earlier, they leave a file with their process
 # number at the end of its name, and that one stays. It is empty or holds that same
-# number; anything else in it counts as a change. The last check below makes sure that they still work. A CI
+# number; anything else in it counts as a change. Killed while they write, they leave their
+# new copy, such as /etc/shadow+, until they are used again. It may be there as long
+# as nobody can read it who cannot read the real file. The last check below makes sure that they
+# still work and that no such copy is left. A CI
 # runner may add its own swap file meanwhile: that changes /etc/fstab and the
 # units that systemd generates from it. Setup makes neither.
 leftovers() {
   local f n; for f in /etc/{passwd,group,shadow,gshadow,subuid,subgid}.[0-9]*; do
     n=${f##*.}; [[ -f $f && $n =~ ^[0-9]+$ && $(stat -c '%a %u %g' "$f") = "600 0 0" ]] || continue
     if [ ! -s "$f" ] || [ "$(tr -d '\0' < "$f")" = "$n" ]; then printf '%s \n' "$f"; fi
+  done
+  for f in /etc/{passwd,group,shadow,gshadow,subuid,subgid}+; do
+    [[ -f $f && ! -L $f && $(stat -c %u "$f") = 0 && " 0 $(stat -c %g "${f%+}") " = *" $(stat -c %g "$f") "* ]] || continue
+    if (( (8#$(stat -c %a "$f") & ~8#$(stat -c %a "${f%+}")) == 0 )); then printf '%s \n' "$f"; fi
   done
 }
 snapshot() {
@@ -331,5 +338,6 @@ done
 [ $done -ge 8 ] || fail "only $done interruptions hit the setup"
 "$gc" lab install -yes >/dev/null 2>/tmp/e || fail "setup after the interruptions"; issue; ask >/dev/null; "$gc" lab remove -yes >/dev/null 2>/tmp/e || fail "removal after the interruptions"
 same /tmp/before "something was left behind at the end"
+for f in /etc/{passwd,group,shadow,gshadow,subuid,subgid}+; do if [ -e "$f" ]; then fail "$f is still there"; fi; done
 ok "Setup was cut off at $done different moments, and removal cleaned up each time"
 echo "All $n setup checks passed."
