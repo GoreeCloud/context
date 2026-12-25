@@ -92,6 +92,8 @@ func do(j job) (o outcome) {
 		e = h.Deliver()
 	case "bundle":
 		o.Raw, e = readPrivate(h.sub(bundleName), maxBundle)
+	case "flood":
+		flood(h.socket(), j.Name)
 	case "setbundle":
 		e = statefile.Write(h.dir, bundleName, j.Raw, false)
 	default:
@@ -99,6 +101,51 @@ func do(j job) (o outcome) {
 	}
 	fail(e)
 	return o
+}
+
+// flood does what a broken or hostile program could do, until it is stopped.
+func flood(path, way string) {
+	send := func(text string) net.Conn {
+		c, e := net.Dial("unix", path)
+		if e != nil {
+			return nil
+		}
+		_, _ = c.Write([]byte(text))
+		return c
+	}
+	post := func(to, body string, length int) string {
+		return fmt.Sprintf("POST %s HTTP/1.1\r\nHost: x\r\nContent-Length: %d\r\n\r\n%s", to, length, body)
+	}
+	garbage := `{"payload":"e30=","signature":"AAAA"}`
+	for range 32 {
+		go func() {
+			var held []net.Conn
+			for {
+				var c net.Conn
+				switch way {
+				case "ask":
+					c = send(post("/v1/compile", garbage, len(garbage)))
+				case "look":
+					c = send("GET /v1/keys HTTP/1.1\r\nHost: x\r\n\r\n")
+				case "slow":
+					c = send(post("/v1/publish", "{", 1000))
+				default:
+					c = send("")
+				}
+				if c == nil {
+					continue
+				}
+				if way == "ask" || way == "look" {
+					_, _ = c.Read(make([]byte, 64))
+					_ = c.Close()
+				} else if held = append(held, c); len(held) > 20 {
+					_ = held[0].Close()
+					held = held[1:]
+				}
+			}
+		}()
+	}
+	select {}
 }
 
 // probe reports what this account can do with a path.
@@ -363,14 +410,14 @@ func TestSeparateAccounts(t *testing.T) {
 		t.Fatal("run this as the first process of a disposable container")
 	}
 	syscall.Umask(022)
-	uid := map[string]uint32{"": 2000, "service": 2001, "root": 2002, "issuer": 2003, "agent": 2004, "stranger": 2005}
+	uid := map[string]uint32{"": 2000, "service": 2001, "root": 2002, "issuer": 2003, "agent": 2004, "stranger": 2005, "noisy": 2006}
 	gid := map[string]uint32{"readers": 3000, "callers": 3001}
 	for who, id := range uid {
 		if who != "" {
 			gid[who] = id
 		}
 	}
-	member := map[string][]uint32{"service": {gid["readers"]}, "issuer": {gid["readers"], gid["callers"]}, "root": {gid["callers"]}, "agent": {gid["callers"]}}
+	member := map[string][]uint32{"service": {gid["readers"]}, "issuer": {gid["readers"], gid["callers"]}, "root": {gid["callers"]}, "agent": {gid["callers"]}, "noisy": {gid["callers"]}}
 	base, e := os.MkdirTemp("", "gca")
 	if e != nil {
 		t.Fatal(e)
@@ -510,4 +557,47 @@ func TestSeparateAccounts(t *testing.T) {
 		t.Fatal(count(), "checks,", denied, "denials")
 	}
 	t.Log("all 16 lab checks passed with a separate account for each job")
+
+	// Another account may reach the service, and floods it.
+	noisy := p("noisy")
+	if e = errors.Join(os.Mkdir(noisy, 0700), os.Chown(noisy, int(uid["noisy"]), int(uid["noisy"]))); e != nil {
+		t.Fatal(e)
+	}
+	raw, e := os.ReadFile(p("agent/" + configName))
+	if e == nil {
+		e = errors.Join(os.WriteFile(filepath.Join(noisy, configName), raw, 0600), os.Chown(filepath.Join(noisy, configName), int(uid["noisy"]), int(uid["noisy"])))
+	}
+	if e != nil {
+		t.Fatal(e)
+	}
+	time.Sleep(2 * time.Second) // The checks above used up some of the allowances.
+	for _, way := range []string{"ask", "look", "slow", "open"} {
+		c := command("noisy", job{Op: "flood", Home: noisy, Name: way})
+		if e = c.Start(); e != nil {
+			t.Fatal(e)
+		}
+		ended := make(chan error, 1)
+		go func() { ended <- c.Wait() }()
+		time.Sleep(500 * time.Millisecond)
+		slowest := time.Duration(0)
+		for i := range 4 {
+			start := time.Now()
+			if _, e := a.ask("local", 4096); e != nil {
+				t.Errorf("flood %q: question %d: %v", way, i, e)
+			}
+			slowest = max(slowest, time.Since(start))
+			time.Sleep(400 * time.Millisecond)
+		}
+		if e = a.issue(); e != nil {
+			t.Errorf("flood %q: approving: %v", way, e)
+		}
+		select {
+		case e = <-ended:
+			t.Fatalf("flood %q ended early: %v", way, e)
+		default:
+		}
+		_ = c.Process.Kill()
+		<-ended
+		t.Logf("flood %q: 4 questions answered, the slowest in %v, and files approved", way, slowest.Round(time.Millisecond))
+	}
 }

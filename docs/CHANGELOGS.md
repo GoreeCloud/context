@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.19 | Edition: 0.1.0 planning | Last edited: 2026-12-24T23:39:07+00:00
+Document revision: rev.20 | Edition: 0.1.0 planning | Last edited: 2026-12-25T00:53:01+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -44,3 +44,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-23: questions. `lab ask -question` and the `question` argument of the MCP tool return only the matching parts of the permitted files, with line numbers. Rules still come whole. Answers gained two optional fields, `lines` and `no_match`; answers without a question are unchanged. An older service refuses a request with a question, so update the service first. No release.
 
 2026-12-24: new `lab update`, with `-plan` and `-back`. It keeps keys, approvals and files, and brings the earlier version back if the new one does not work. `install`, `update` and `remove` no longer run at the same time. After an update, use the installed program for `remove`; the program from before the update refuses the newer setup record. No release.
+
+2026-12-24: limits for each account, so that one program cannot keep the service busy, fill the list of used requests or end the service. New answer "busy" next to "refused". A question asked at the moment of a renewal is no longer refused. The service file changes with it, so update with `lab update` or set the lab up again. No release.

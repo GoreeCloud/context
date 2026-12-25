@@ -99,7 +99,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.11 | Edition: 0.1.0 development | Last edited: 2026-12-24T23:39:07+00:00
+Document revision: rev.12 | Edition: 0.1.0 development | Last edited: 2026-12-25T00:53:01+00:00
 
 ## Connecting an AI program
 
@@ -194,6 +194,10 @@ A script cannot type yes. It passes the code that `review` printed, and that wor
 ```
 
 Copy the code only after a person has read the review. A script that fetches the code by itself approves without anyone looking.
+
+## When Context says it is busy
+
+Each account may ask 60 questions at once and then 2 a second. After that, Context answers "busy" until a few seconds have passed. Nothing is wrong with the question or the approval. If it keeps happening, one of the programs under that account asks too often.
 
 ## Setting it up as a service
 
