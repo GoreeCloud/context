@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.21 | Edition: 0.1.0 planning | Last edited: 2026-12-25T10:49:22+00:00
+Document revision: rev.22 | Edition: 0.1.0 planning | Last edited: 2026-12-25T15:24:03+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -48,3 +48,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-24: limits for each account, so that one program cannot keep the service busy, fill the list of used requests or end the service. New answer "busy" next to "refused". A question asked at the moment of a renewal is no longer refused. The service file changes with it, so update with `lab update` or set the lab up again. No release.
 
 2026-12-25: signed answers, checked by the one who asks against its own copy of the key list. New `lab pin`, and `root_key` in `lab status`. `lab update -back` returns to the newer version if the earlier one does not work. Behavior change: the service no longer sends unsigned answers, so AI programs that are already running have to be started again after the update. No release.
+
+2026-12-25: added `lab backup` and `lab restore`. A backup is one file under AES-256-GCM with a random key that is kept in a file of its own. It holds the files and the policy, never a private key or an approval. No release.

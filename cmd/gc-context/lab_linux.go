@@ -38,6 +38,8 @@ For a machine with systemd, as an administrator:
 
   install   make accounts and folders, and start the service now and at boot
   update    replace the installed program with this one, keeping keys and files
+  backup    save the files and the policy in one encrypted file, or check one
+  restore   set Context up on an empty machine with the files of a backup
   remove    stop it and take away everything that install made
   renew     extend the last approval while nothing changed; install schedules it
 
@@ -278,6 +280,70 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 			return e
 		}
 		_, e = io.WriteString(out, result)
+		return e
+	case "backup":
+		to := f.String("to", "", "new file for the backup, best on another drive")
+		check := f.String("check", "", "instead: open this backup, check all of it and show what is in it")
+		key := f.String("key", "", "backup key file; made if it is not there. Keep it away from the backup")
+		if e := noHome(); e != nil {
+			return e
+		}
+		if (*to == "") == (*check == "") {
+			return errors.New("use either -to or -check")
+		}
+		if *check != "" {
+			b, warn, e := setup.ReadBackup(*check, *key)
+			if e != nil {
+				return e
+			}
+			_, e = fmt.Fprintf(out, "This backup is complete and unchanged:\n%s%s", b.About(time.Now()), warn)
+			return e
+		}
+		m, e := setup.Real()
+		if e != nil {
+			return e
+		}
+		what, e := m.Save(*to, *key, time.Now())
+		if e != nil {
+			return e
+		}
+		_, e = io.WriteString(out, what)
+		return e
+	case "restore":
+		from := f.String("from", "", "backup file")
+		key := f.String("key", "", "backup key file")
+		plan := f.Bool("plan", false, "only show what is in the backup and what would be made")
+		yes := f.Bool("yes", false, "for scripts: do not ask")
+		if e := noHome(); e != nil {
+			return e
+		}
+		b, warn, e := setup.ReadBackup(*from, *key)
+		if e != nil {
+			return e
+		}
+		m, e := setup.Real()
+		if e != nil {
+			return e
+		}
+		what, e := m.PlanRestore(b, time.Now())
+		if e != nil {
+			return e
+		}
+		if what += warn; *plan {
+			_, e = io.WriteString(out, what)
+			return e
+		}
+		if !*yes {
+			if e = askYes(ctx, in, notes, errNotChanged, "a script can use -yes", "restore it", func() error { _, e := io.WriteString(notes, what); return e }); e != nil {
+				return e
+			}
+		} else if _, e = io.WriteString(notes, what); e != nil { // It may hold warnings.
+			return e
+		}
+		if e = m.Restore(ctx, b, time.Now()); e != nil {
+			return e
+		}
+		_, e = io.WriteString(out, setup.AfterRestore)
 		return e
 	case "remove":
 		plan := f.Bool("plan", false, "only show what would be removed")

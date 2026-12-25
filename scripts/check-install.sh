@@ -53,16 +53,23 @@ runs() { ask > /tmp/a && systemctl is-active -q gc-context.service && systemctl 
 ask() { as gc-context-agent $G lab ask -home $B/agent -agent-key-file $B/agent-keys/agent.key; }
 # Everything that setup could change, except logs and other programs' state. The
 # account tools leave a lock file when they are killed, and clear it when they
-# are used again. Killed a moment earlier, they leave an empty file with a number
-# at the end of its name, and that one stays. The last check below makes sure that they still work. A CI
+# are used again. Killed a moment earlier, they leave a file with their process
+# number at the end of its name, and that one stays. It is empty or holds that same
+# number; anything else in it counts as a change. The last check below makes sure that they still work. A CI
 # runner may add its own swap file meanwhile: that changes /etc/fstab and the
 # units that systemd generates from it. Setup makes neither.
+leftovers() {
+  local f n; for f in /etc/{passwd,group,shadow,gshadow,subuid,subgid}.[0-9]*; do
+    n=${f##*.}; [[ -f $f && $n =~ ^[0-9]+$ && $(stat -c '%a %u %g' "$f") = "600 0 0" ]] || continue
+    if [ ! -s "$f" ] || [ "$(tr -d '\0' < "$f")" = "$n" ]; then printf '%s \n' "$f"; fi
+  done
+}
 snapshot() {
   { getent passwd; getent group
     find /etc -xdev -printf '%p %y %m %U %G %s %l\n' 2>/dev/null || true
     find /usr/local/bin /var/lib -maxdepth 1 -printf '%p %y %m %U %G %l\n' 2>/dev/null || true
     ls -A /run | grep gc-context || true; systemctl list-unit-files --no-legend | grep -v -E " (generated|transient) " || true
-  } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)(-|\.lock)? |^/etc/(passwd|group|shadow|gshadow|subuid|subgid)\.[0-9]+ f 600 0 0 0 |^/etc/(\.pwd\.lock|fstab) |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | sort
+  } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)(-|\.lock)? |^/etc/(\.pwd\.lock|fstab) |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | grep -v -F -f <(leftovers) | sort
 }
 
 # Two other versions: an earlier one, and a new one that never says it is ready.
@@ -256,6 +263,50 @@ $bad lab update -yes >/dev/null 2>&1 & pid=$!; for _ in $(seq 100); do if grep -
 "$old" lab install -yes >/dev/null 2>/tmp/e || fail "setup"; issue; ask >/dev/null; "$gc" lab update -yes >/dev/null 2>/tmp/e || fail "update"; ask >/dev/null; systemctl start gc-context-renew.service
 $G lab update -back -yes >/dev/null 2>/tmp/e || fail "back"; cmp -s $G $old || fail "not back"; runs || fail "the earlier version does not answer after going back"
 $G lab remove -yes >/dev/null 2>/tmp/e || fail "the earlier version cannot remove itself after going back"; same /tmp/before "something was left behind"; ok "After going back, the earlier version answered and could still remove everything"
+
+# A backup on another drive, then an empty machine that gets it back.
+D=/tmp/drive; mkdir $D; mount -t tmpfs none $D; "$gc" lab install -yes >/dev/null 2>/tmp/e || fail "setup"
+mkdir $B/files/trips; echo 'Two tents.' > $B/files/trips/lake.md
+sed -i 's|{"id": "status", "path": "status.md", "kind": "knowledge"}|&, {"id": "lake", "path": "trips/lake.md", "kind": "knowledge"}|; s|\["rule", "status"\]|["rule", "status", "lake"]|' $C/policy.json
+issue; ask > /tmp/a; grep -q 'Two tents' /tmp/a || fail "no answer from the new file"
+refused 'administrator' as nobody "$G" lab backup -to /tmp/x -key /tmp/x.key
+$G lab backup -to $D/one -key /tmp/backup.key > /tmp/s 2>/tmp/e || fail "backup"; grep -q 'exactly as approved' /tmp/s; grep -q 'new backup key' /tmp/s; if grep -q WARNING /tmp/s; then fail "a wrong warning"; fi
+[ "$(stat -c '%U %a' $D/one /tmp/backup.key | sort -u)" = "root 600" ] || fail "the backup or its key is open to others"
+if grep -q -a -E 'tents|lake|storage' $D/one; then fail "the backup can be read without its key"; fi
+refused 'something is there already' $G lab backup -to $D/one -key /tmp/backup.key; $G lab backup -check $D/one -key /tmp/backup.key | grep -q '"trips/lake.md"'
+echo later >> $B/files/status.md; $G lab backup -to $D/two -key /tmp/backup.key > /tmp/s 2>/tmp/e || fail "second backup"; grep -A1 'NOT covered' /tmp/s | grep -q status.md || fail "it did not say what was not approved"
+refused 'never replaces' "$gc" lab restore -from $D/one -key /tmp/backup.key -yes; grep -q later $B/files/status.md || fail "restoring replaced something"
+ok "A backup was saved on another drive. Nobody can read it without its key, and restoring never replaces a Context that is there"
+sha256sum $B/*-keys/*.key | sort > /tmp/oldkeys; [ "$(wc -l < /tmp/oldkeys)" = 3 ] || fail "keys"
+"$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal"; same /tmp/before "something was left behind"
+cp $D/one $D/bad; printf X | dd of=$D/bad bs=1 seek=200 conv=notrunc 2>/dev/null; head -c 300 $D/one > $D/half; head -c 32 /dev/zero | sha256sum | cut -c1-64 > /tmp/wrong.key
+for x in bad half; do refused 'damaged' "$gc" lab restore -from $D/$x -key /tmp/backup.key -yes; done
+refused 'does not belong' "$gc" lab restore -from $D/one -key /tmp/wrong.key -yes; refused 'nothing was changed' "$gc" lab restore -from $D/one -key /tmp/backup.key
+"$gc" lab restore -from $D/one -key /tmp/backup.key -plan > /tmp/s; grep -q 'NOTHING is approved' /tmp/s; same /tmp/before "something was changed"
+ok "A damaged backup, half of one, a wrong key and a missing yes were all refused, and nothing was changed"
+"$gc" lab restore -from $D/one -key /tmp/backup.key -yes > /tmp/s 2>/tmp/e || fail "restore"; grep -q 'nothing is approved yet' /tmp/s
+refused 'refused the request' ask; systemctl start gc-context-renew.service; refused 'refused the request' ask
+ok "After restoring on an empty machine, nothing was served before a person looked at the files again"
+issue; ask > /tmp/a; grep -q 'Two tents' /tmp/a || fail "the file did not come back"; grep -q 'Backup finished' /tmp/a; if grep -q later /tmp/a; then fail "the wrong backup"; fi; systemctl start gc-context-renew.service; runs || fail "not running"
+if sha256sum $B/*-keys/*.key | sort | comm -12 - /tmp/oldkeys | grep -q .; then fail "an old key came back"; fi
+[ "$(stat -c '%U %G %a' $B/files/trips $B/files/trips/lake.md $C/policy.json | tr '\n' ' ')" = "root gc-context-files 2750 root gc-context-files 640 root gc-context-issuer 640 " ] || fail "wrong owners after restoring"
+refused 'Permission denied' as gc-context-agent cat $B/files/trips/lake.md
+ok "After that, the agent got the files from the backup. All keys were new, and the files had the right owners"
+"$gc" lab remove -yes > /tmp/r 2>/tmp/e || fail "removal"; grep -q "Kept: \"$B/files/trips/lake.md\"" /tmp/r || fail "a restored file was deleted"; rm -r $B $C; same /tmp/before "something was left behind"
+a=$(date +%s%N); "$gc" lab restore -from $D/one -key /tmp/backup.key -yes >/dev/null 2>/tmp/e || fail "restore"; took=$(( $(date +%s%N) - a )); "$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal"
+hits=0
+for i in $(seq 12); do
+  setsid "$gc" lab restore -from $D/one -key /tmp/backup.key -yes >/dev/null 2>&1 & pid=$!
+  sleep "$(printf '%d.%09d' $((took*i/14/1000000000)) $((took*i/14%1000000000)))"
+  target=$pid; [ $((i%2)) = 0 ] || target=-$pid
+  kill -KILL -- $target 2>/dev/null || true
+  code=0; wait $pid 2>/dev/null || code=$?; sleep 1; if [ $code = 137 ]; then hits=$((hits+1)); fi
+  if [ -e $B ]; then "$gc" lab remove -yes -delete-files >/tmp/e 2>&1 || grep -q 'only an empty folder' /tmp/e || fail "after interruption $i"; fi
+  same /tmp/before "interruption $i left something behind"
+done
+[ $hits -ge 6 ] || fail "only $hits interruptions hit the restore"
+"$gc" lab restore -from $D/one -key /tmp/backup.key -yes >/dev/null 2>/tmp/e || fail "restore after the interruptions"; issue; ask >/dev/null; "$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal"
+umount $D; rmdir $D; same /tmp/before "something was left behind"; ok "Restoring was cut off at $hits different moments. Each time it could be cleaned up and done again"
 
 useradd --system gc-context-agent; snapshot > /tmp/b2; refused 'gc-context-agent already exists' "$gc" lab install -yes; same /tmp/b2 "changed something"; userdel gc-context-agent
 ok "An account that was already there was left alone"

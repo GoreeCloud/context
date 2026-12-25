@@ -106,6 +106,10 @@ type Machine struct {
 	// before runs before each change to a file. Only tests set it.
 	before func(path string) error
 	log    log
+	// brought holds the checksums of files from a backup while it is restored.
+	brought map[string]string
+	// looked runs between the two looks at what is saved. Only tests set it.
+	looked func()
 }
 
 func (m *Machine) at(p string) string { return m.root + p }
@@ -303,15 +307,20 @@ func Plan() string {
 	return b.String()
 }
 
+const (
+	approveCommand = `sudo -u gc-context-issuer ` + program + ` lab issue -home ` + base + `/issuer -keys ` + base + `/issuer-keys -policy ` + policy
+	askCommand     = `sudo -u gc-context-agent ` + program + ` lab ask -home ` + base + `/agent -agent-key-file ` + base + `/agent-keys/agent.key`
+)
+
 // Next says what a person has to do after Install.
 const Next = `Context is running, and nothing is approved yet.
 
 1. Put made-up files in ` + files + ` and list them in ` + policy + `. Two starter files are there already.
 2. Look at them and approve:
-   sudo -u gc-context-issuer ` + program + ` lab issue -home ` + base + `/issuer -keys ` + base + `/issuer-keys -policy ` + policy + `
+   ` + approveCommand + `
    The approval is then renewed for up to 30 days, as long as nothing changes.
 3. Ask:
-   sudo -u gc-context-agent ` + program + ` lab ask -home ` + base + `/agent -agent-key-file ` + base + `/agent-keys/agent.key
+   ` + askCommand + `
 4. Move ` + base + `/root-keys/root.key to a USB drive. It is needed only to change keys.
 `
 
@@ -410,10 +419,16 @@ func (m *Machine) clear() error {
 
 // Install sets everything up and starts it. If any step fails, what was made
 // so far is taken away again.
-func (m *Machine) Install(ctx context.Context, now time.Time) (err error) {
+func (m *Machine) Install(ctx context.Context, now time.Time) error {
 	if e := m.clear(); e != nil {
 		return e
 	}
+	return m.setUp(ctx, now, nil)
+}
+
+func (m *Machine) setUp(ctx context.Context, now time.Time, b *Backup) (err error) {
+	m.brought = map[string]string{}
+	defer func() { m.brought = nil }() // Runs after undoing.
 	// Before anything can be undone: if another setup made this folder a moment
 	// ago, then its record is in there.
 	if e := os.Mkdir(m.at(base), 0755); e != nil {
@@ -464,8 +479,8 @@ func (m *Machine) Install(ctx context.Context, now time.Time) (err error) {
 	if e := m.installProgram(); e != nil {
 		return step(e, "the program cannot be installed")
 	}
-	if e := m.starterFiles(); e != nil {
-		return step(e, "the starter files cannot be written")
+	if e := m.firstFiles(b); e != nil {
+		return step(e, "the files cannot be written")
 	}
 	if e := m.init(m, now); e != nil {
 		return step(e, "the keys cannot be made")
@@ -481,7 +496,13 @@ func (m *Machine) Install(ctx context.Context, now time.Time) (err error) {
 	if e := m.run(ctx, "systemctl", "enable", "--now", mainUnit, timer); e != nil {
 		return step(e, "the service did not start")
 	}
-	return step(m.ping(), "the service does not answer")
+	if e := m.ping(); e != nil {
+		return step(e, "the service does not answer")
+	}
+	if b != nil {
+		return step(m.arrived(b), "the backup did not arrive whole")
+	}
+	return step(nil, "")
 }
 
 func (m *Machine) create(ctx context.Context, kind, name, tool string, args ...string) error {
@@ -517,7 +538,9 @@ func (m *Machine) installProgram() error {
 	return errors.Join(m.making(made{Kind: "file", Name: program, Sum: sum(raw)}), m.put(program, raw, 0755))
 }
 
-func (m *Machine) starterFiles() error {
+// firstFiles makes the folders for files and the policy, with the content of a
+// backup or else with something to start from.
+func (m *Machine) firstFiles(b *Backup) error {
 	files_, _ := m.id("group", readers)
 	issuer, _ := m.id("group", "gc-context-issuer")
 	for _, d := range []struct {
@@ -528,6 +551,12 @@ func (m *Machine) starterFiles() error {
 			// Set-group-ID, so files added later can be read by the right group.
 			os.Chmod(m.at(d.path), 0750|os.ModeSetgid)); e != nil {
 			return e
+		}
+		if b != nil {
+			if e := m.unpack(b, d.path, d.gid); e != nil {
+				return e
+			}
+			continue
 		}
 		for p, text := range starter {
 			if filepath.Dir(p) != d.path {
@@ -663,7 +692,7 @@ func (m *Machine) yours() []string {
 				return nil
 			}
 			if raw, err := os.ReadFile(x); err == nil && e.Type().IsRegular() {
-				if sums[p] == sum(raw) {
+				if sums[p] == sum(raw) || m.brought[p] == sum(raw) {
 					return nil
 				}
 			}
