@@ -42,6 +42,7 @@ Without a question, `ask` returns whole files until the size limit is reached. W
 
 - The rules always come whole, whatever you ask.
 - `lines` shows which lines of a file a part came from. A file without `lines` is complete.
+- The file that fits best comes whole when it is at most 1,000 bytes and there is still room. A question can ask for two things and share words with only one of them.
 - `no_match` counts the files in which nothing matched well enough.
 
 The search finds words, not meanings. "Where is the tap?" finds a file that says "tap", but not one that says only "valve". Ask again with other words if nothing is found.
@@ -99,7 +100,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.14 | Edition: 0.1.0 development | Last edited: 2026-12-25T15:24:03+00:00
+Document revision: rev.15 | Edition: 0.1.0 development | Last edited: 2026-12-25T19:25:02+00:00
 
 ## Connecting an AI program
 

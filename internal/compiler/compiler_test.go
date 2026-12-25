@@ -220,3 +220,59 @@ func TestNoQuestionNoNewFields(t *testing.T) {
 		t.Fatalf("%s %v", raw, e)
 	}
 }
+
+// The best matching file comes whole if it is short, so that a question for two
+// things does not get half an answer.
+func TestShortFileComesWhole(t *testing.T) {
+	short := "# Trip\n\n" + strings.Repeat("The harbour opens at eight. ", 10) + "\n\n## Packing\n\n" + strings.Repeat("Two tents and a lantern. ", 11) + "\n"
+	other := "# Boats\n\n" + strings.Repeat("One harbour is open. ", 13) + "\n\n# Food\n\n" + strings.Repeat("Soup and bread for all. ", 12) + "\n"
+	if len(short) > shortFile || len(other) > shortFile {
+		t.Fatal(len(short), len(other))
+	}
+	at := func(budget int, texts ...string) Package {
+		t.Helper()
+		p := Policy{Workspace: "w", Project: "p", AllowedSources: []string{"s"}, ContentBudget: budget, Question: "When does the harbour open at eight?"}
+		var all []Record
+		for i, x := range texts {
+			all = append(all, Record{Ref: Ref{"s", string(rune('a' + i)), "1"}, Workspace: "w", Project: "p", Kind: "knowledge", Content: x})
+		}
+		out, e := Compile(p, all)
+		if e != nil {
+			t.Fatal(e)
+		}
+		n := 0
+		for _, x := range out.Entries {
+			n += len(x.Content)
+		}
+		if n != out.ContentBytes || n > budget {
+			t.Fatalf("%d bytes, said %d, allowed %d", n, out.ContentBytes, budget)
+		}
+		return out
+	}
+	out := at(4096, short, other)
+	if len(out.Entries) != 2 || out.Entries[0].Content != short || out.Entries[0].Lines != nil {
+		t.Fatalf("%+v", out)
+	}
+	// Only the best one. Of the others, no more than what matches.
+	if out.Entries[1].Lines == nil || strings.Contains(out.Entries[1].Content, "Soup") {
+		t.Errorf("%+v", out.Entries[1])
+	}
+	// It never takes the place of something that matches, and never breaks the limit.
+	parts := out.ContentBytes - len(short) + len(at(300, short).Entries[0].Content)
+	for budget := parts; budget < out.ContentBytes; budget++ {
+		if x := at(budget, short, other); len(x.Entries) != 2 || x.Entries[0].Lines == nil || x.ContentBytes != parts || x.OmittedForBudget != 0 {
+			t.Fatalf("%d: %+v", budget, x)
+		}
+	}
+	if x := at(out.ContentBytes, short, other); x.Entries[0].Content != short {
+		t.Errorf("it fits exactly: %+v", x)
+	}
+	// A longer file still comes in parts.
+	long := short + strings.Repeat("x", shortFile-len(short))
+	if x := at(4096, long); x.Entries[0].Content != long || x.Entries[0].Lines != nil {
+		t.Errorf("%d bytes are short: %+v", len(long), x)
+	}
+	if x := at(4096, long+"x"); x.Entries[0].Lines == nil {
+		t.Errorf("one byte more is long: %+v", x)
+	}
+}
