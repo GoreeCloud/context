@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.18 | Edition: 0.1.0 development | Last edited: 2026-12-24T02:07:08+00:00
+Document revision: rev.19 | Edition: 0.1.0 development | Last edited: 2026-12-24T23:39:07+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -243,11 +243,32 @@ Tested with systemd 257 on Debian 13, and by CI on the system of its Ubuntu runn
 Limits:
 
 - This is still the lab: one agent, one source folder, made-up files only.
-- There is no upgrade. Remove it and set it up again, which makes new keys.
 - The first keys are made in one place by the administrator, then moved apart.
 - Any caller can keep the service busy, and its answers are not signed.
 - GoreeCloud Containers has nothing to install yet, so systemd runs the service directly.
 - The [official icon](../assets/README.md) exists. Only the README shows it, because Context has no app or site yet.
+
+## Updates (Linux lab)
+
+`lab update` puts a newer program in place of the installed one. It asks first, and `-plan` shows what it would do.
+
+- **What is replaced:** the program and the service files. Keys, approvals, the policy and your files are not touched.
+- **A way back:** the installed version is copied first, and nothing is changed before that copy is complete.
+- **What worked must still work:** the service must start, answer, and still run a moment later. If the last approval could be renewed before, it must be renewable afterwards. Otherwise the earlier version comes back by itself. `lab update -back` does the same by hand.
+- **Interruptions:** if an update is cut off, running it again finishes it, and `-back` takes it back. `lab remove` works then too.
+- **What someone stopped stays stopped.** The files are replaced, and the command says that this version was not tried.
+- **Refused:** the version that is already installed, a setup that was interrupted or changed in its accounts, and a second command at the same time.
+
+The keys and the service's memory of used requests are deliberately not in the copy. Putting an old memory back would let old requests be used a second time. For the same reason, a version that stores them differently is refused until there is a safe way to convert them.
+
+Evidence: unit tests make every single step fail once, and cut the update off at every step. `scripts/check-install.sh` updates a real service on a throwaway machine, tries a new version that never gets ready, and kills updates at 24 moments. The first run of that script found that several quick updates made systemd refuse to start the renewal schedule again. The schedule is now brought back and checked.
+
+Limits:
+
+- There are no signed releases yet. The command shows the checksum and the source of both programs, and warns when the new one is built from older source. A person has to compare them.
+- One earlier version is kept, and updating again replaces it.
+- An AI program that is already running keeps its old code until it is started again. The command names one if it sees it.
+- The service is away for a moment while it restarts.
 
 ## Search (Linux lab)
 

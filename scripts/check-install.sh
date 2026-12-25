@@ -1,5 +1,5 @@
 #!/bin/bash
-# Checks "lab install" and "lab remove" on a throwaway machine.
+# Checks "lab install", "lab update" and "lab remove" on a throwaway machine.
 #
 #   scripts/check-install.sh             start a throwaway machine in Podman from
 #                                        this computer's own system files (read
@@ -8,6 +8,9 @@
 #                                        machine that will be thrown away, such
 #                                        as a CI runner; needs root and
 #                                        GC_CONTEXT_DISPOSABLE_MACHINE=yes
+#
+# GC_CONTEXT_EARLIER may name an earlier build of the program to update from.
+# Without it, this version with one extra byte stands in for an earlier one.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -23,12 +26,13 @@ if [ -z "${1:-}" ]; then
   printf 'auth sufficient pam_rootok.so\naccount required pam_permit.so\nsession required pam_permit.so\n' > "$r/etc/pam.d/runuser"
   cp /etc/login.defs /etc/ld.so.cache "$r/etc/"; : > "$r/etc/machine-id"; : > "$r/etc/fstab"
   mkdir -p "$r/root/scripts"; cp "$dir/gc-context" "$r/root/"; cp scripts/check-install.sh "$r/root/scripts/"
+  [ -z "${GC_CONTEXT_EARLIER:-}" ] || cp "$GC_CONTEXT_EARLIER" "$r/root/earlier"
   mkdir "$dir/bin"; chmod 755 "$dir" "$dir/bin"; chmod -R go+rX,go-w "$r"; chmod 1777 "$r/tmp"; chmod 700 "$r/root"; chmod 600 "$r/etc/shadow" "$r/etc/gshadow"
   # Extra capabilities count only inside the container's own user namespace.
   podman run -d --name "$name" --systemd=always --network none --hostname throwaway --cap-add sys_admin,net_admin,sys_ptrace \
     -v /usr:/usr:ro -v "$dir/bin:/usr/local/bin" --rootfs "$r" /usr/lib/systemd/systemd >/dev/null
   booted() { for _ in $(seq 100); do s=$(podman exec "$name" systemctl is-system-running 2>/dev/null || true); [[ $s = running || $s = degraded ]] && return; sleep 0.2; done; }
-  check() { podman exec -e GC_CONTEXT_DISPOSABLE_MACHINE=yes "$name" /bin/bash /root/scripts/check-install.sh "$1" /root/gc-context; }
+  check() { podman exec -e GC_CONTEXT_DISPOSABLE_MACHINE=yes ${GC_CONTEXT_EARLIER:+-e GC_CONTEXT_EARLIER=/root/earlier} "$name" /bin/bash /root/scripts/check-install.sh "$1" /root/gc-context; }
   booted; check here; check before-restart; podman restart -t 5 "$name" >/dev/null; booted; check after-restart
   exit
 fi
@@ -45,6 +49,7 @@ same() { snapshot > /tmp/now; diff "$1" /tmp/now > /tmp/e || fail "$2"; }
 as() { local u=$1; shift; (cd /; runuser -u "$u" -- "$@"); }
 review() { as gc-context-issuer $G lab review -home $B/issuer -policy $C/policy.json; }
 issue() { local code; code=$(review | sed -n 's/^Review code: //p'); as gc-context-issuer $G lab issue -home $B/issuer -keys $B/issuer-keys -policy $C/policy.json -reviewed "$code" >/dev/null; }
+runs() { ask > /tmp/a && systemctl is-active -q gc-context.service && systemctl is-active -q gc-context-renew.timer; }
 ask() { as gc-context-agent $G lab ask -home $B/agent -agent-key-file $B/agent-keys/agent.key; }
 # Everything that setup could change, except logs and other programs' state. The
 # account tools leave a lock file when they are killed, and clear it when they
@@ -59,11 +64,18 @@ snapshot() {
   } | grep -v -E '^/etc/(passwd|group|shadow|gshadow|subuid|subgid)(-|\.lock)? |^/etc/(\.pwd\.lock|fstab) |^/etc d|^/etc/systemd/system(/[a-z.-]+wants)? d' | sort
 }
 
-if [ "$1" = before-restart ]; then "$gc" lab install -yes >/dev/null; issue; ask >/dev/null; exit; fi
+# Two other versions: an earlier one, and a new one that never says it is ready.
+old=/tmp/gc-context-earlier; bad=/tmp/gc-context-broken
+if [ -n "${GC_CONTEXT_EARLIER:-}" ]; then cp "$GC_CONTEXT_EARLIER" $old; else cp "$gc" $old; printf x >> $old; fi
+LC_ALL=C sed 's/READY=1/REEDY=1/' "$gc" > $bad; chmod 755 $old $bad
+if cmp -s "$gc" $bad; then fail "no broken version to test with"; fi
+
+if [ "$1" = before-restart ]; then "$old" lab install -yes >/dev/null; issue; "$gc" lab update -yes >/dev/null 2>/tmp/e || fail "update"; ask >/dev/null; exit; fi
 if [ "$1" = after-restart ]; then
   for _ in $(seq 60); do if ask >/tmp/a 2>/dev/null; then break; fi; sleep 0.5; done
   grep -q 'Backup finished' /tmp/a || fail "no answer after the machine restarted"
-  ok "After the machine restarted, the service and the approval came back by themselves"
+  cmp -s $G "$gc" || fail "not the new version"
+  ok "After an update and a restart of the machine, the service and the approval came back by themselves"
   exit
 fi
 [ "$1" = here ] || fail "unknown option"
@@ -128,6 +140,54 @@ ok "One command removed it and kept only the file that a person had changed"
 
 "$gc" lab install -yes >/dev/null 2>/tmp/e || fail "second setup"; echo more > $B/files/new.md; "$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "second removal"
 same /tmp/before "something was left behind"; ok "It can be set up again, and removed with everything in it"
+
+# Everything that an update must leave alone. The service and the issuer keep
+# writing to their own folders, so there only the keys are compared.
+kept() { find $B/*-keys $B/*/keys $B/root $B/agent $B/files $C -type f -exec stat -c '%n %U %G %a' {} + -exec sha256sum {} + 2>/dev/null | sort; }
+"$old" lab install -yes >/dev/null 2>/tmp/e || fail "setup of the earlier version"; echo mine > $B/files/mine.md; issue; ask >/dev/null; kept > /tmp/k; [ "$(wc -l < /tmp/k)" -ge 14 ] || fail "too few files to compare"
+find $B $C $G /etc/systemd/system -type f ! -path "$B/service/*" ! -path "$B/issuer/*" -exec sha256sum {} + | sort > /tmp/all; "$gc" lab update -plan > /tmp/plan 2>/tmp/e || fail "plan"
+grep -q "$(sha256sum < "$gc" | cut -d' ' -f1)" /tmp/plan; refused 'nothing was changed' "$gc" lab update; refused 'no earlier version' "$gc" lab update -back -yes
+find $B $C $G /etc/systemd/system -type f ! -path "$B/service/*" ! -path "$B/issuer/*" -exec sha256sum {} + | sort | cmp -s - /tmp/all || fail "changed something"
+ok "Showing the plan of an update, or not typing yes, changed nothing"
+as gc-context-agent sleep 60 & sleep 0.5
+s1=$(as gc-context $G lab status -home $B/service | grep sequence); "$gc" lab update -yes > /tmp/u 2>/tmp/e || fail "update"
+pkill -u gc-context-agent -x sleep; wait || true
+grep -q 'installed, and the service runs' /tmp/u; grep -q 'sleep (process .* still uses' /tmp/u; if grep -q 'no approval' /tmp/u; then fail "the approval was lost"; fi
+cmp -s $G "$gc" || fail "not the new version"; runs || fail "not running"; grep -q 'Backup finished' /tmp/a
+s2=$(as gc-context $G lab status -home $B/service | grep sequence); [ "$s1" != "$s2" ] || fail "not renewed after the update"
+kept | cmp -s - /tmp/k || fail "the update changed keys or files"; refused 'Permission denied' as gc-context ls $B/previous
+ok "One command updated it. Keys, files and the approval stayed, and the agent was answered without a new approval"
+refused 'already installed' "$gc" lab update -yes; ok "The same version again was refused"
+mkdir /etc/systemd/system/gc-context.service.d; printf '[Service]\nTimeoutStartSec=4\n' > /etc/systemd/system/gc-context.service.d/test.conf
+refused 'The earlier version is back and running' $bad lab update -yes; cmp -s $G "$gc" || fail "the wrong version is back"
+runs || fail "not running"; kept | cmp -s - /tmp/k || fail "keys or files changed"; [ ! -e $B/previous ] || fail "a copy was left"
+rm -r /etc/systemd/system/gc-context.service.d; systemctl daemon-reload
+ok "A new version that did not start was taken back, and the earlier one answered again"
+"$old" lab status >/dev/null 2>&1 || true; cp $G /tmp/current; printf y > /tmp/y; cat "$gc" /tmp/y > /tmp/next; chmod 755 /tmp/next
+/tmp/next lab update -yes >/dev/null 2>/tmp/e || fail "next update"; $G lab update -back -yes > /tmp/u 2>/tmp/e || fail "back"; cmp -s $G /tmp/current || fail "not back"; runs || fail "not running"
+grep -q 'earlier version is back' /tmp/u; ok "Going back by hand works too"
+systemctl stop gc-context.service; /tmp/next lab update -yes > /tmp/u 2>/tmp/e || fail "update while stopped"; grep -q 'NOT tried' /tmp/u; if systemctl is-active -q gc-context.service; then fail "it was started"; fi
+systemctl start gc-context.service; ask >/dev/null; $G lab update -back -yes >/dev/null 2>/tmp/e || fail "back"; ok "A service that someone stopped was updated and stayed stopped"
+a=$(date +%s%N); /tmp/next lab update -yes >/dev/null 2>/tmp/e || fail "update"; took=$(( $(date +%s%N) - a )); $G lab update -back -yes >/dev/null 2>/tmp/e || fail "back"
+hits=0; mixed=0
+for i in $(seq 24); do
+  setsid /tmp/next lab update -yes >/dev/null 2>&1 & pid=$!
+  sleep "$(printf '%d.%09d' $((took*i/26/1000000000)) $((took*i/26%1000000000)))"
+  target=$pid; [ $((i%2)) = 0 ] || target=-$pid
+  kill -KILL -- $target 2>/dev/null || true
+  code=0; wait $pid 2>/dev/null || code=$?; if [ $code = 137 ]; then hits=$((hits+1)); fi
+  if grep -q '"update"' $B/install.json; then mixed=$((mixed+1)); fi
+  if [ $((i%3)) = 0 ]; then /tmp/next lab update -yes >/dev/null 2>/tmp/e || grep -q 'already installed' /tmp/e || fail "update after interruption $i"; cmp -s $G /tmp/next || fail "not updated after interruption $i"; runs || fail "no answer after interruption $i"; fi
+  /tmp/next lab update -back -yes >/dev/null 2>/tmp/e || grep -q 'no earlier version' /tmp/e || fail "back after interruption $i"
+  cmp -s $G /tmp/current || fail "not back after interruption $i"; runs || fail "no answer after interruption $i"; kept | cmp -s - /tmp/k || fail "interruption $i changed keys or files"
+done
+[ $hits -ge 12 ] && [ $mixed -ge 6 ] || fail "only $hits interruptions hit the update, $mixed of them halfway"
+ok "An update was cut off at $hits different moments, $mixed of them halfway. Each time it could be finished or taken back"
+$bad lab update -yes >/dev/null 2>&1 & pid=$!; for _ in $(seq 100); do if grep -q '"update"' $B/install.json; then break; fi; sleep 0.05; done; kill -KILL $pid; wait $pid 2>/dev/null || true
+"$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal in the middle of an update"; same /tmp/before "something was left behind"; ok "In the middle of an update, removal still took everything away"
+"$old" lab install -yes >/dev/null 2>/tmp/e || fail "setup"; "$gc" lab update -yes >/dev/null 2>/tmp/e || fail "update"; $G lab update -back -yes >/dev/null 2>/tmp/e || fail "back"; cmp -s $G $old || fail "not back"
+$G lab remove -yes >/dev/null 2>/tmp/e || fail "the earlier version cannot remove itself after going back"; same /tmp/before "something was left behind"; ok "After going back, the earlier version could still remove everything"
+
 useradd --system gc-context-agent; snapshot > /tmp/b2; refused 'gc-context-agent already exists' "$gc" lab install -yes; same /tmp/b2 "changed something"; userdel gc-context-agent
 ok "An account that was already there was left alone"
 mkdir /etc/systemd/system/gc-context.service.d; refused 'already exists' "$gc" lab install -yes; rmdir /etc/systemd/system/gc-context.service.d

@@ -99,7 +99,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.10 | Edition: 0.1.0 development | Last edited: 2026-12-24T02:07:08+00:00
+Document revision: rev.11 | Edition: 0.1.0 development | Last edited: 2026-12-24T23:39:07+00:00
 
 ## Connecting an AI program
 
@@ -214,6 +214,19 @@ sudo journalctl -u gc-context-renew.service
 ```
 
 To pause Context until the next restart of the machine, run `sudo systemctl stop gc-context.service`. Start it again with `start`.
+
+To update, build or get the new program and let that file do the work. Look first:
+
+```bash
+sudo ./gc-context lab update -plan
+sudo ./gc-context lab update
+```
+
+Your keys, approval, policy and files stay. If the new version does not work, the earlier one comes back by itself. To go back later, or after an update was cut off:
+
+```bash
+sudo gc-context lab update -back
+```
 
 To take everything away:
 
