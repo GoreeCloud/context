@@ -111,6 +111,8 @@ type Machine struct {
 	// before runs before each change to a file. Only tests set it.
 	before func(path string) error
 	log    log
+	// flushed hears which folder is made to last. Only tests set it.
+	flushed func(dir string)
 	// brought holds the checksums of files from a backup while it is restored.
 	brought map[string]string
 	// looked runs between the two looks at what is saved. Only tests set it.
@@ -126,8 +128,20 @@ func (m *Machine) touch(p string) error {
 	return m.before(p)
 }
 
-// sync makes a finished rename last, even if the power fails now.
+// settle makes everything that setup made or took away last, before anyone is
+// told that it is done. Without it, a deleted record can come back when the power
+// fails a moment later.
+func (m *Machine) settle() {
+	for _, p := range []string{units + "/multi-user.target.wants/" + mainUnit, units + "/timers.target.wants/" + timer, units + "/" + mainUnit, program, conf, base} {
+		m.sync(p)
+	}
+}
+
+// sync makes a finished rename or deletion last, even if the power fails now.
 func (m *Machine) sync(p string) {
+	if m.flushed != nil {
+		m.flushed(filepath.Dir(p))
+	}
 	if d, e := os.Open(m.at(filepath.Dir(p))); e == nil {
 		_ = d.Sync()
 		_ = d.Close()
@@ -507,6 +521,7 @@ func (m *Machine) setUp(ctx context.Context, now time.Time, b *Backup) (err erro
 	if e := m.run(ctx, "systemctl", "enable", "--now", mainUnit, timer); e != nil {
 		return step(e, "the service did not start")
 	}
+	m.settle()
 	if e := m.ping(); e != nil {
 		return step(e, "the service does not answer")
 	}
@@ -833,6 +848,12 @@ func (m *Machine) undo(ctx context.Context, all bool) ([]string, error) {
 				tool := map[string]string{"user": "userdel", "group": "groupdel"}[x.Kind]
 				e = m.run(ctx, tool, x.Name)
 			}
+			// An account comes with a group of the same name. The tools change one
+			// file after the other, so a power cut can leave the group alone. Setup
+			// had made sure that no such group was there before.
+			if _, ok := m.id("group", x.Name); ok && x.Kind == "user" && e == nil {
+				e = m.run(ctx, "groupdel", x.Name)
+			}
 		}
 		bad = append(bad, e)
 	}
@@ -846,6 +867,7 @@ func (m *Machine) undo(ctx context.Context, all bool) ([]string, error) {
 	if e := errors.Join(m.discard(), m.drop(draft(record)), m.drop(record)); e != nil {
 		return kept, e
 	}
+	defer m.settle()
 	// Fails on purpose while kept files are inside.
 	if e := os.Remove(m.at(base)); e != nil && !keep(base) && !errors.Is(e, fs.ErrNotExist) {
 		return kept, fmt.Errorf("%s holds files that setup did not make, so it was left in place", base)

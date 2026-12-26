@@ -358,6 +358,12 @@ systemctl stop gc-context.service; $G status > /tmp/s; grep -q 'Running       no
 $G status > /tmp/s; grep -q 'unchanged since you approved them' /tmp/s; ok "The short commands showed what changed, asked before approving, and said what to do next"
 "$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal"; umount $D; rmdir $D; rm /tmp/guided.key; same /tmp/before "something was left behind"
 
+# What a power cut can leave when it comes while an account is deleted: the
+# account is gone, its group is not.
+"$gc" lab install -yes >/dev/null 2>/tmp/e || fail "setup"; sed -i '/^gc-context-agent:/d' /etc/passwd /etc/shadow; getent group gc-context-agent >/dev/null || fail "the group should still be there"
+"$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal with half an account"; same /tmp/before "half an account was left behind"
+ok "Half an account, as a power cut can leave it, was taken away as well"
+
 useradd --system gc-context-agent; snapshot > /tmp/b2; refused 'gc-context-agent already exists' "$gc" lab install -yes; same /tmp/b2 "changed something"; userdel gc-context-agent
 ok "An account that was already there was left alone"
 mkdir /etc/systemd/system/gc-context.service.d; refused 'already exists' "$gc" lab install -yes; rmdir /etc/systemd/system/gc-context.service.d

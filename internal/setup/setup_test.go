@@ -377,6 +377,81 @@ func TestRemoveIsCareful(t *testing.T) {
 	}
 }
 
+// When someone is told that it is done, it must be on the drive.
+func TestDoneMeansDone(t *testing.T) {
+	f := newFake(t)
+	last := map[string]bool{} // What was there when its folder was last made to last.
+	f.flushed = func(dir string) {
+		for _, p := range []string{base, conf, program, units + "/" + mainUnit, units + "/" + timer} {
+			if filepath.Dir(p) == dir {
+				last[p] = f.exists(p)
+			}
+		}
+		last[dir] = true
+	}
+	check := func(there bool) {
+		t.Helper()
+		for _, p := range []string{base, conf, program, units + "/" + mainUnit, units + "/" + timer} {
+			if is, ok := last[p]; !ok || is != there || f.exists(p) != there {
+				t.Errorf("%s: there %v, on the drive %v", p, f.exists(p), is)
+			}
+		}
+	}
+	f.install()
+	check(true)
+	for _, d := range []string{units + "/multi-user.target.wants", units + "/timers.target.wants"} {
+		if !last[d] {
+			t.Error("starting at boot is not on the drive:", d)
+		}
+	}
+	if _, e := f.Remove(context.Background(), false); e != nil {
+		t.Fatal(e)
+	}
+	check(false)
+}
+
+// The power can fail while an account is made or deleted, between the file with
+// the accounts and the one with the groups.
+func TestHalfAnAccount(t *testing.T) {
+	for name, change := range map[string]func(f *fake){
+		"only the group":   func(f *fake) { delete(f.users, "gc-context-agent") },
+		"only the account": func(f *fake) { delete(f.groups, "gc-context-agent") },
+		"all groups":       func(f *fake) { f.users = map[string]int{} },
+		// Some systems keep the group when an account is deleted.
+		"groups stay": func(f *fake) {
+			run := f.run
+			f.run = func(ctx context.Context, name string, args ...string) error {
+				if name == "userdel" {
+					delete(f.users, args[0])
+					return nil
+				}
+				return run(ctx, name, args...)
+			}
+		},
+	} {
+		f := newFake(t)
+		f.install()
+		change(f)
+		if kept, e := f.Remove(context.Background(), false); e != nil || len(kept) != 0 || !f.empty() {
+			t.Errorf("%s: %v %v %v %v", name, kept, e, f.users, f.groups)
+			continue
+		}
+		f.install() // Nothing is in the way of the next setup.
+	}
+	// If the group cannot be deleted, it is not called done.
+	f := newFake(t)
+	f.install()
+	delete(f.users, "gc-context-agent")
+	f.failWhen = func(c string) bool { return c == "groupdel gc-context-agent" }
+	if _, e := f.Remove(context.Background(), false); !errors.Is(e, errFake) || !f.exists(record) {
+		t.Fatal(e)
+	}
+	f.failWhen = nil
+	if _, e := f.Remove(context.Background(), false); e != nil || !f.empty() {
+		t.Fatal(e, f.groups)
+	}
+}
+
 func TestInterrupted(t *testing.T) {
 	f := newFake(t)
 	if e := errors.Join(os.Mkdir(f.at(base), 0755), os.WriteFile(f.at(draft(record)), []byte("{"), 0600)); e != nil {
