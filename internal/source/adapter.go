@@ -20,7 +20,7 @@ import (
 var ErrUnavailable = errors.New("authorized source snapshot unavailable")
 
 const MaxBatch = 32
-const MaxBatchBytes = 1024 * 1024
+const MaxBatchBytes = 2 * 1024 * 1024
 
 // Metadata is the existing gc-services snapshot response contract.
 type Metadata struct {

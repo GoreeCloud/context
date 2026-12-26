@@ -10,8 +10,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/GoreeCloud/context/internal/compiler"
@@ -72,6 +74,7 @@ type FileReview struct {
 	Unknown  bool     // Changed, but the earlier lines were not remembered.
 	Settings []string // Policy settings that differ from the last approval.
 	Warnings []suspect.Hit
+	Parts    Parts
 }
 
 // Review is a look at everything an approval would cover. Nothing is approved
@@ -120,8 +123,18 @@ func (r Review) Difference() Difference {
 
 // Review reads the policy's files and compares them with the last approval. It
 // needs no key and changes nothing.
-func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
+func (h *Home) Review(ctx context.Context, p Policy) (Review, error) { return h.look(ctx, p, true) }
+
+// Compare says in short what differs from the last approval. It does not look
+// for suspicious text, which takes a while for long files.
+func (h *Home) Compare(ctx context.Context, p Policy) (Difference, error) {
+	r, e := h.look(ctx, p, false)
+	return r.Difference(), e
+}
+
+func (h *Home) look(ctx context.Context, p Policy, warn bool) (Review, error) {
 	var none Review
+	var texts []string
 	if h.cfg.Source == "" {
 		return none, errors.New("this folder is not for approving files")
 	}
@@ -143,6 +156,10 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 		if e != nil {
 			return none, fmt.Errorf("file %q cannot be read", f.ID)
 		}
+		part, e := f.parts(string(text))
+		if e != nil {
+			return none, e
+		}
 		if _, dup := next.Files[f.ID]; dup {
 			return none, fmt.Errorf("file %q is listed twice", f.ID)
 		}
@@ -152,8 +169,8 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 			s := sha256.Sum256([]byte(l))
 			sums[i] = hex.EncodeToString(s[:16])
 		}
-		x := FileReview{File: f, Lines: len(lines), Warnings: suspect.Find(string(text), f.Kind == "instruction")}
-		r.Warnings += len(x.Warnings)
+		x := FileReview{File: f, Lines: len(lines), Parts: part}
+		texts = append(texts, string(text))
 		was, had := last.Files[f.ID]
 		switch {
 		case !had:
@@ -206,6 +223,9 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 		next.Files[f.ID] = approvedFile{SHA256: m.SHA256, Lines: sums}
 		r.Files = append(r.Files, x)
 	}
+	if warn {
+		r.warn(texts)
+	}
 	for _, f := range last.Policy.Files {
 		if _, ok := next.Files[f.ID]; !ok {
 			r.Gone = append(r.Gone, f.ID)
@@ -231,6 +251,24 @@ func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {
 	}
 	r.Code = trust.Digest(code)
 	return r, nil
+}
+
+// warn looks for suspicious text in several files at the same time.
+func (r *Review) warn(texts []string) {
+	var wg sync.WaitGroup
+	turns := make(chan struct{}, runtime.GOMAXPROCS(0))
+	for i := range r.Files {
+		wg.Add(1)
+		turns <- struct{}{}
+		go func() {
+			defer func() { <-turns; wg.Done() }()
+			r.Files[i].Warnings = suspect.Find(texts[i], r.Files[i].Kind == "instruction")
+		}()
+	}
+	wg.Wait()
+	for _, f := range r.Files {
+		r.Warnings += len(f.Warnings)
+	}
 }
 
 func (h *Home) lastApproval() (approved, bool) {
@@ -283,6 +321,19 @@ func settings(was, is File) []string {
 	diff("tier", was.Tier, is.Tier)
 	diff("topic", was.Topic, is.Topic)
 	diff("value", was.Value, is.Value)
+	if was.BySection != is.BySection {
+		out = append(out, fmt.Sprintf("by_section was %t and is now %t", was.BySection, is.BySection))
+	}
+	for _, s := range was.Always {
+		if !slices.Contains(is.Always, s) {
+			out = append(out, fmt.Sprintf("the section %q does not always go along any more", s))
+		}
+	}
+	for _, s := range is.Always {
+		if !slices.Contains(was.Always, s) {
+			out = append(out, fmt.Sprintf("the section %q now always goes along", s))
+		}
+	}
 	if was.External != is.External {
 		out = append(out, fmt.Sprintf("external_allowed was %t and is now %t", was.External, is.External))
 	}
@@ -327,6 +378,18 @@ func (r Review) Print(w io.Writer, color bool) error {
 			what += " May go to outside services."
 		}
 		say("  %s", what)
+		if f.Parts.Sections > 0 {
+			say("  Read by section. It has %d. Every answer contains %d of them, %d bytes:", f.Parts.Sections, f.Parts.Always, f.Parts.Bytes)
+			say("    the beginning")
+			for _, s := range f.Always {
+				say("    all under \"%s\"", show(s))
+			}
+			if len(f.Always) == 0 {
+				say("  %s The AI gets a rule from this file only when the question matches it.", paint("1;33", "NO SECTION IS NAMED."))
+			} else {
+				say("  The others are given only when the question matches them.")
+			}
+		}
 		for _, s := range f.Settings {
 			say("  %s %s", paint("33", "SETTING CHANGED:"), show(s))
 		}

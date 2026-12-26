@@ -284,7 +284,7 @@ Group=` + callers + `
 SupplementaryGroups=` + readers + `
 RuntimeDirectory=gc-context
 RuntimeDirectoryMode=0750
-Environment=GOMAXPROCS=4
+Environment=GOMAXPROCS=4 GOMEMLIMIT=200MiB
 ExecStart=` + program + ` lab serve -home ` + base + `/service
 Restart=on-failure
 RestartSec=5

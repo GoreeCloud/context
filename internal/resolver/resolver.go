@@ -23,6 +23,9 @@ type Pin struct {
 	Kind            string `json:"kind"`
 	SHA256          string `json:"sha256"`
 	ExternalAllowed bool   `json:"external_allowed"`
+	// Of a long instruction; see compiler.Record.
+	BySection bool     `json:"by_section,omitempty"`
+	Always    []string `json:"always,omitempty"`
 }
 type Source struct {
 	ID         string `json:"id"`
@@ -86,6 +89,21 @@ func kind(s string) bool {
 	}
 	return false
 }
+
+// MaxAlways is how many sections of one instruction can be named.
+const MaxAlways = 64
+
+func parts(p Pin) bool {
+	if !p.BySection {
+		return len(p.Always) == 0
+	}
+	for _, s := range p.Always {
+		if s == "" || len(s) > 300 || !utf8.ValidString(s) {
+			return false
+		}
+	}
+	return p.Kind == "instruction" && len(p.Always) <= MaxAlways
+}
 func Hash(content string) string {
 	v := sha256.Sum256([]byte(content))
 	return hex.EncodeToString(v[:])
@@ -147,7 +165,7 @@ func authorize(c Catalog, q Request, now time.Time) (decision, error) {
 		expires[s.ID] = s.ValidUntil
 		for _, p := range s.Pins {
 			k := [2]string{p.Source, p.ID}
-			if !validRef(p.Ref) || p.Source != s.ID || identities[k] || !kind(p.Kind) || !digest(p.SHA256) || len(pins) >= compiler.MaxRecords {
+			if !validRef(p.Ref) || p.Source != s.ID || identities[k] || !kind(p.Kind) || !parts(p) || !digest(p.SHA256) || len(pins) >= compiler.MaxRecords {
 				return empty, ErrCatalog
 			}
 			identities[k] = true
@@ -224,7 +242,7 @@ func compile(c Catalog, q Request, snapshots []Snapshot, now time.Time, complete
 			return empty, ErrDenied
 		}
 		seen[s.Ref] = true
-		records = append(records, compiler.Record{Ref: s.Ref, Workspace: c.Workspace, Project: c.Project, Kind: p.Kind, Content: s.Content, ExternalAllowed: p.ExternalAllowed})
+		records = append(records, compiler.Record{Ref: s.Ref, Workspace: c.Workspace, Project: c.Project, Kind: p.Kind, Content: s.Content, ExternalAllowed: p.ExternalAllowed, BySection: p.BySection, Always: p.Always})
 	}
 	if complete && len(seen) != len(d.allowed) {
 		return empty, ErrDenied

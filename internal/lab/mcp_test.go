@@ -277,10 +277,10 @@ func TestMCPDescribesItself(t *testing.T) {
 		t.Fatal(out.String())
 	}
 	// The schema must describe what is really sent.
-	raw, _ := json.Marshal(compiler.Package{Entries: []compiler.Entry{{Lines: &compiler.Lines{}}}, NoMatch: 1})
+	raw, _ := json.Marshal(compiler.Package{Entries: []compiler.Entry{{Lines: &compiler.Lines{}, Section: "a"}}, NoMatch: 1, MoreRules: 1, RulesLeftOut: 1})
 	var sent map[string]any
 	_ = json.Unmarshal(raw, &sent)
-	if len(sent) != len(tool.OutputSchema.Properties) || len(sent) != len(tool.OutputSchema.Required)+1 {
+	if len(sent) != len(tool.OutputSchema.Properties) || len(sent) != len(tool.OutputSchema.Required)+3 {
 		t.Fatal("output schema is out of date")
 	}
 	for k := range sent {

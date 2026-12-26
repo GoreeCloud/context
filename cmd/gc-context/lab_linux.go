@@ -156,12 +156,16 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		if e != nil {
 			return e
 		}
+		if *short {
+			d, e := h.Compare(ctx, p)
+			if e != nil {
+				return e
+			}
+			return show(d)
+		}
 		r, e := h.Review(ctx, p)
 		if e != nil {
 			return e
-		}
-		if *short {
-			return show(r.Difference())
 		}
 		return r.Print(out, *color || colorful(out))
 	case "issue":

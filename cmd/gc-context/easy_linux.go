@@ -45,6 +45,11 @@ var topics = map[string]string{
 3. Look at them and approve them:
    sudo gc-context approve
 
+A file can have up to 1 MB. For a long document of rules, add "by_section": true
+to its line, and name the sections that must always go along by their headings:
+   "always": ["10. Privacy", "Backups"]
+They are never cut. The others go along when the question matches them.
+
 A file that is not in the policy is never given to anyone. After you change a
 file or the policy, Context stops answering until you approve again.
 `,
@@ -246,7 +251,14 @@ func printAnswer(out io.Writer, p compiler.Package, asked bool) error {
 		id := suspect.Plain(x.ID)
 		switch {
 		case x.Kind == "instruction":
-			fmt.Fprintf(&rules, "Rule that always goes along: %s\n", id)
+			switch {
+			case x.Lines == nil:
+				fmt.Fprintf(&rules, "Rule that always goes along: %s\n", id)
+			case x.Section == "":
+				fmt.Fprintf(&rules, "Rules from %s, the beginning:\n", id)
+			default:
+				fmt.Fprintf(&rules, "Rules from %s, \"%s\":\n", id, suspect.Plain(x.Section))
+			}
 			quote(&rules)
 		case x.Lines == nil:
 			fmt.Fprintf(&files, "From %s, the whole file:\n", id)
@@ -268,7 +280,14 @@ func printAnswer(out io.Writer, p compiler.Package, asked bool) error {
 	if p.OmittedForBudget > 0 {
 		text += fmt.Sprintf("%d more did not fit the size limit.\n\n", p.OmittedForBudget)
 	}
-	_, e := io.WriteString(out, strings.TrimSuffix(text+rules.String(), "\n"))
+	after := ""
+	if p.RulesLeftOut > 0 {
+		after += fmt.Sprintf("%d more parts of your rules match too, but are left out. The AI is told so.\n\n", p.RulesLeftOut)
+	}
+	if p.MoreRules > 0 {
+		after += fmt.Sprintf("%d more parts of your rules did not match the question.\n\n", p.MoreRules)
+	}
+	_, e := io.WriteString(out, strings.TrimSuffix(text+rules.String()+after, "\n"))
 	return e
 }
 

@@ -259,7 +259,9 @@ func trouble(c lab.Checked) string {
 		}
 		return file + " is not there any more, or it is not shared with this account"
 	case lab.FetchUnusable:
-		return file + " cannot be used. It is empty, not plain text, or larger than 64 KB"
+		return file + " cannot be used. It is empty, not plain text, or larger than 1 MB"
+	case lab.FetchTooMuch:
+		return "all files from GoreeCloud Drive together are larger than 8 MB"
 	}
 	return "GoreeCloud Drive or Identity does not answer"
 }

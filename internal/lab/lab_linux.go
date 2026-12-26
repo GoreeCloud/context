@@ -82,6 +82,10 @@ type File struct {
 	Tier  string `json:"tier,omitempty"`
 	Topic string `json:"topic,omitempty"`
 	Value string `json:"value,omitempty"`
+	// For a long document of rules. The named sections go along with every
+	// answer. The others do when they match the question.
+	BySection bool     `json:"by_section,omitempty"`
+	Always    []string `json:"always,omitempty"`
 }
 type Grant struct {
 	Destination string   `json:"destination"`
@@ -452,14 +456,20 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 	defer src.Close()
 	n := now.Unix()
 	refs := map[string]compiler.Ref{}
+	always, size := map[string]int{}, map[string]int{}
 	var pins []resolver.Pin
 	var binds []source.Binding
 	var clauses []authority.Clause
 	for _, f := range p.Files {
-		m, _, e := src.Snapshot(ctx, f.Path, compiler.MaxContentBytes)
+		m, text, e := src.Snapshot(ctx, f.Path, compiler.MaxContentBytes)
 		if e != nil {
 			return none, fmt.Errorf("file %q cannot be read", f.ID)
 		}
+		part, e := f.parts(string(text))
+		if e != nil {
+			return none, e
+		}
+		always[f.ID], size[f.ID] = part.Bytes, m.Size
 		ref := compiler.Ref{Source: sourceID, ID: f.ID, Revision: "c-" + m.SHA256[:32]}
 		if _, dup := refs[f.ID]; dup {
 			return none, fmt.Errorf("file %q is listed twice", f.ID)
@@ -469,7 +479,7 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 		if was.files[f.ID] != m.SHA256 {
 			return none, fmt.Errorf("file %q changed since it was last looked at; look at it, then run issue again", f.ID)
 		}
-		pins = append(pins, resolver.Pin{Ref: ref, Kind: f.Kind, SHA256: m.SHA256, ExternalAllowed: f.External})
+		pins = append(pins, resolver.Pin{Ref: ref, Kind: f.Kind, SHA256: m.SHA256, ExternalAllowed: f.External, BySection: f.BySection, Always: f.Always})
 		binds = append(binds, source.Binding{Ref: ref, RelativePath: f.Path, Expected: m})
 		if f.Kind != "instruction" {
 			if f.Tier != "" || f.Topic != "" || f.Value != "" {
@@ -520,6 +530,9 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 	catalog, e := issuer.Issue(issuer.Config{Audience: audience, AuthorityKey: authPub, CatalogKey: private[keystore.Catalog]}, class, authority.Scope(h.scope()), trust.CatalogPayload{Audience: audience, IssuedAt: n, ExpiresAt: n + catalogLife, Catalog: cat}, now)
 	if e != nil {
 		return none, errors.New("the policy was refused: check for conflicting instructions, a missing required topic, or a grant that leaves out a mandatory instruction")
+	}
+	if e = fits(catalog.Payload, p, always, size); e != nil {
+		return none, e
 	}
 	digest := trust.Digest(catalog.Payload)
 	// Time-based, so a deleted bundle cannot restart the sequence below the

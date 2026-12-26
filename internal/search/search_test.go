@@ -1,6 +1,7 @@
 package search
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -205,5 +206,44 @@ func TestQuality(t *testing.T) {
 		if got := Find(ask, corpus); len(got) != 0 {
 			t.Errorf("%q found %q", ask, names(corpus, got))
 		}
+	}
+}
+
+func TestRank(t *testing.T) {
+	texts := []Text{{"a", "Tents and more tents. A tent for two."}, {"b", "The stove needs gas."}, {"c", "Tents again, and tents."}, {"d", "Nothing about that."}, {"tent", "A bag, with many other words about bags and how to close them well in the rain when it is cold outside."}}
+	got := Rank("tent and stove", texts)
+	if len(got) < 3 || got[0].Fit != 1 {
+		t.Fatalf("%+v", got)
+	}
+	first := map[int]bool{got[0].Text: true, got[1].Text: true}
+	if !first[1] || first[3] {
+		t.Errorf("the stove has to be one of the first two: %+v", got)
+	}
+	seen := map[int]bool{}
+	for _, h := range got {
+		if seen[h.Text] || h.Text == 3 || h.Fit <= 0 || h.Fit > 1 {
+			t.Errorf("%+v", got)
+		}
+		seen[h.Text] = true
+	}
+	for range 20 {
+		if again := Rank("tent and stove", texts); fmt.Sprint(again) != fmt.Sprint(got) {
+			t.Fatal("not the same answer every time")
+		}
+	}
+	if len(Rank("", texts))+len(Rank("zebra", texts))+len(Rank("tent", nil)) != 0 {
+		t.Error("something was found")
+	}
+}
+
+// The second thing comes before more of the first one, even if it fits less.
+func TestRankTakesTurns(t *testing.T) {
+	texts := []Text{{"", "Tent, tent, tent."}, {"", "Tent, tent, tent."}, {"", "The stove is " + strings.Repeat("next to something else, ", 2) + "there."}}
+	for range 15 {
+		texts = append(texts, Text{"", "Nothing about that."})
+	}
+	got := Rank("tent and stove", texts)
+	if len(got) != 3 || got[0].Text != 0 || got[1].Text != 2 || got[2].Text != 1 || got[1].Fit >= got[2].Fit {
+		t.Fatalf("%+v", got)
 	}
 }

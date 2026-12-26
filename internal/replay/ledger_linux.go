@@ -62,6 +62,21 @@ func (l *Ledger) read() (state, error) {
 	return s, nil
 }
 
+// now returns the state and the time. The caller holds the lock. The clock is
+// read only then: with a time from before, a request that waited or took long
+// would look like a clock that was set back as soon as another one was faster.
+func (l *Ledger) now(expiry int64, clock func() int64) (state, int64, error) {
+	s, e := l.read()
+	if e != nil {
+		return state{}, 0, e
+	}
+	now := clock()
+	if now <= 0 || now < s.HighWater || expiry <= now || expiry-now > 300 {
+		return state{}, 0, ErrDenied
+	}
+	return s, now, nil
+}
+
 // Init is an explicit administrative operation for a fresh directory, never
 // automatic recovery. Existing ledger state is not overwritten.
 func Init(dir string, now int64) (*Ledger, error) {
@@ -97,8 +112,8 @@ func Open(dir string) (*Ledger, error) {
 
 // Check reports whether a nonce could still be consumed, without recording it.
 // Callers use it to refuse replays before doing work. Only Consume is decisive.
-func (l *Ledger) Check(scope, nonce string, expiry, now int64) error {
-	if !valid(scope) || !valid(nonce) || now <= 0 || expiry <= now || expiry-now > 300 {
+func (l *Ledger) Check(scope, nonce string, expiry int64, clock func() int64) error {
+	if !valid(scope) || !valid(nonce) || clock == nil {
 		return ErrDenied
 	}
 	unlock, e := l.lock()
@@ -106,8 +121,8 @@ func (l *Ledger) Check(scope, nonce string, expiry, now int64) error {
 		return e
 	}
 	defer unlock()
-	s, e := l.read()
-	if e != nil || now < s.HighWater {
+	s, _, e := l.now(expiry, clock)
+	if e != nil {
 		return ErrDenied
 	}
 	if _, ok := s.Entries[hash(scope+":"+nonce)]; ok {
@@ -118,8 +133,8 @@ func (l *Ledger) Check(scope, nonce string, expiry, now int64) error {
 
 // Consume durably records a nonce before a caller can disclose a package.
 // State loss or corrupt data fails closed. Backup rollback is not detectable.
-func (l *Ledger) Consume(scope, nonce string, expiry, now int64) error {
-	if !valid(scope) || !valid(nonce) || now <= 0 || expiry <= now || expiry-now > 300 {
+func (l *Ledger) Consume(scope, nonce string, expiry int64, clock func() int64) error {
+	if !valid(scope) || !valid(nonce) || clock == nil {
 		return ErrDenied
 	}
 	unlock, e := l.lock()
@@ -127,8 +142,8 @@ func (l *Ledger) Consume(scope, nonce string, expiry, now int64) error {
 		return e
 	}
 	defer unlock()
-	s, e := l.read()
-	if e != nil || now < s.HighWater {
+	s, now, e := l.now(expiry, clock)
+	if e != nil {
 		return ErrDenied
 	}
 	for k, v := range s.Entries {

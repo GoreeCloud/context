@@ -42,6 +42,7 @@ type Passage struct {
 	score           float64
 	count           map[string]float64
 	size            float64
+	found           []string // The words of the question that it has.
 }
 
 // piece is a line, or a part of a very long one.
@@ -53,12 +54,81 @@ type piece struct {
 // Find returns the passages that fit the question best, best first. It returns
 // none when no word of the question is found.
 func Find(question string, texts []Text) []Passage {
+	all, best := scored(question, texts)
+	var out []Passage
+	used := map[int]int{}
+	for _, p := range all {
+		if p.score == 0 || p.score < worth*best || len(out) == MaxPassages {
+			break
+		}
+		if used[p.Text] == perText {
+			continue
+		}
+		used[p.Text]++
+		out = append(out, p)
+	}
+	return out
+}
+
+// Hit is a text that fits the question. Fit compares it with the best one, which
+// has 1.
+type Hit struct {
+	Text int
+	Fit  float64
+}
+
+// Rank returns the texts that fit the question. A text counts as much as its best
+// passage. Like Find, it leaves out texts that share only a stray word with the
+// question. The best one comes first. After it, texts with a word of the question
+// that no earlier one has go before the others, so that a question for two things
+// does not get the same thing twice before the other one.
+func Rank(question string, texts []Text) []Hit {
+	all, best := scored(question, texts)
+	var hits []Hit
+	at := map[int]int{}
+	has := map[int]map[string]bool{}
+	for _, p := range all {
+		if p.score == 0 || p.score < worth*best {
+			break
+		}
+		if _, ok := at[p.Text]; !ok {
+			at[p.Text], has[p.Text] = len(hits), map[string]bool{}
+			hits = append(hits, Hit{p.Text, p.score / best})
+		}
+		for _, w := range p.found {
+			has[p.Text][w] = true
+		}
+	}
+	var out []Hit
+	seen := map[string]bool{}
+	for len(hits) > 0 {
+		next := 0
+	search:
+		for i, h := range hits {
+			for w := range has[h.Text] {
+				if !seen[w] {
+					next = i
+					break search
+				}
+			}
+		}
+		h := hits[next]
+		for w := range has[h.Text] {
+			seen[w] = true
+		}
+		out, hits = append(out, h), append(hits[:next], hits[next+1:]...)
+	}
+	return out
+}
+
+// scored returns all passages, best first, and the best score.
+func scored(question string, texts []Text) ([]Passage, float64) {
 	asked := map[string]bool{}
 	for _, w := range words(question) {
 		asked[w] = true
 	}
 	if len(asked) == 0 {
-		return nil
+		return nil, 0
 	}
 	var all []Passage
 	total := 0.0
@@ -76,7 +146,7 @@ func Find(question string, texts []Text) []Passage {
 		}
 	}
 	if len(all) == 0 {
-		return nil
+		return nil, 0
 	}
 	// BM25: rare words count more, repeating a word counts less each time.
 	const k, b = 1.2, 0.5
@@ -88,33 +158,21 @@ func Find(question string, texts []Text) []Passage {
 	sort.Strings(order)
 	best := 0.0
 	for i := range all {
-		p, found := &all[i], 0
+		p := &all[i]
 		for _, w := range order {
 			c := p.count[w]
 			if c == 0 {
 				continue
 			}
-			found++
+			p.found = append(p.found, w)
 			p.score += math.Log(1+(n-in[w]+0.5)/(in[w]+0.5)) * c * (k + 1) / (c + k*(1-b+b*p.size/average))
 		}
 		// A passage with all the words beats one that repeats a single word.
-		p.score *= float64(found) / float64(len(asked))
+		p.score *= float64(len(p.found)) / float64(len(asked))
 		best = math.Max(best, p.score)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].score > all[j].score })
-	var out []Passage
-	used := map[int]int{}
-	for _, p := range all {
-		if p.score == 0 || p.score < worth*best || len(out) == MaxPassages {
-			break
-		}
-		if used[p.Text] == perText {
-			continue
-		}
-		used[p.Text]++
-		out = append(out, p)
-	}
-	return out
+	return all, best
 }
 
 // cut divides a text into passages of whole lines. Only a line that is longer
