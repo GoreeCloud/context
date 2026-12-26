@@ -8,7 +8,7 @@ P2: Context Passport, historical revision inspection, relationship graph, verifi
 
 All features remain planned; acceptance requires source ACL enforcement, provenance, explicit partial failures, correct task outcomes, user control and tested portability.
 
-Document revision: rev.17 | Edition: 0.1.0 planning | Last edited: 2026-12-25T10:49:22+00:00
+Document revision: rev.18 | Edition: 0.1.0 planning | Last edited: 2026-12-26T10:19:27+00:00
 
 Initial offline compiler fixture exists on development branch; production resolver, trusted adapters, relevance ranking, token budget, conflict resolution and authentication remain planned.
 
@@ -39,3 +39,5 @@ Updates that keep the keys exist in the lab. Signed releases, a version number, 
 Limits for each operating system account exist in the lab. Limits for each agent under one account, and settings for the numbers, remain planned.
 
 Signed answers exist in the lab. Signed refusals, and proofs that an AI program can check by itself, remain planned.
+
+Files from GoreeCloud Drive exist in the lab. A guided connection without IDs to copy, listing a folder, several connections, documents longer than 64 KB, and other sources remain planned.

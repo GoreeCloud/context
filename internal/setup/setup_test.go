@@ -32,6 +32,7 @@ type fake struct {
 	failWhen func(command string) bool
 	shown    string // What systemctl show prints.
 	asked    func(uid, gid int, groups []int, args []string) (string, error)
+	begun    func(unit string) error // What a one-time job does when it is started.
 }
 
 var errFake = errors.New("made-up failure")
@@ -72,6 +73,10 @@ func newFake(t *testing.T) *fake {
 						return errors.New("start request repeated too quickly")
 					}
 					delete(f.stopped, last)
+				case "start":
+					if f.begun != nil {
+						return f.begun(last)
+					}
 				case "reset-failed":
 					delete(f.starts, last)
 				}

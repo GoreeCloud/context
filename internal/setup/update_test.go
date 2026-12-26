@@ -642,7 +642,7 @@ func TestNeededIsWhatInstallMakes(t *testing.T) {
 			want = append(want, x.Kind+" "+x.Name)
 		}
 	}
-	for _, x := range needed() {
+	for _, x := range f.needed() {
 		got = append(got, x.Kind+" "+x.Name)
 	}
 	slices.Sort(want)

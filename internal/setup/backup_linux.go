@@ -121,6 +121,9 @@ func (m *Machine) gather() (*Backup, error) {
 		if e != nil {
 			return fmt.Errorf("%q cannot be read: %w", files+"/"+p, e)
 		}
+		if d.IsDir() && files+"/"+p == driveFiles && m.log.connected() {
+			return fs.SkipDir // Copies. The files are in Drive.
+		}
 		if d.IsDir() || strings.HasSuffix(p, unfinished) {
 			return nil
 		}
@@ -229,6 +232,9 @@ func (m *Machine) Save(to, keyFile string, now time.Time) (string, error) {
 	}
 	var s strings.Builder
 	fmt.Fprintf(&s, "Saved and read back: %q\n%s", to, b.About(now))
+	if n := len(m.listed()); n > 0 && m.log.connected() {
+		fmt.Fprintf(&s, "Not in it: %d files that come from GoreeCloud Drive, and the secret for it. Drive keeps the files. After restoring, connect to it again.\n", n)
+	}
 	m.log.Backup = b.Saved
 	if m.save() != nil {
 		s.WriteString("The backup is good, but \"gc-context status\" will not show it, because the setup record cannot be written.\n")

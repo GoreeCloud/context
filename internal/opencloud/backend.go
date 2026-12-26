@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -21,9 +22,19 @@ import (
 	"github.com/GoreeCloud/context/internal/source"
 )
 
-// ErrUnavailable is the only failure reported. It never carries a URL, status
-// or credential.
-var ErrUnavailable = errors.New("opencloud snapshot unavailable")
+// Every failure is ErrUnavailable. The others say more about it. None of them
+// carries a URL, status or credential.
+var (
+	ErrUnavailable = errors.New("opencloud snapshot unavailable")
+	// ErrDenied: the server answered, and it does not let this account read the
+	// file. It says the same when the file is not there.
+	ErrDenied = fmt.Errorf("%w: access denied", ErrUnavailable)
+	// ErrSignIn: this account cannot sign in, so it can read nothing at all.
+	ErrSignIn = fmt.Errorf("%w: sign-in refused", ErrDenied)
+	// ErrUnusable: the file is there, but it is empty, too long or not described
+	// as it has to be.
+	ErrUnusable = fmt.Errorf("%w: file cannot be used", ErrUnavailable)
+)
 
 // Config is operator-supplied. Use a dedicated credential: Folder is enforced
 // here by the client, and does not narrow what the credential itself can read.
@@ -168,15 +179,54 @@ func nodeOK(space, id string) bool {
 // Snapshot reads one file of at most maxBytes. The digest is computed from the
 // received bytes; the revision and identity come from the same response.
 func (b *Backend) Snapshot(ctx context.Context, relativePath string, maxBytes int) (source.Metadata, []byte, error) {
-	fail := func() (source.Metadata, []byte, error) { return source.Metadata{}, nil, ErrUnavailable }
+	because := func(e error) (source.Metadata, []byte, error) { return source.Metadata{}, nil, e }
+	fail := func() (source.Metadata, []byte, error) { return because(ErrUnavailable) }
 	if b == nil || b.client == nil || ctx == nil || !source.ValidPath(relativePath) || maxBytes < 1 || maxBytes > compiler.MaxContentBytes {
 		return fail()
 	}
-	u := b.base
-	u.Path = b.prefix + relativePath
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	resp, err := b.open(ctx, b.prefix+relativePath)
+	if err != nil {
+		return because(err)
+	}
+	defer resp.Body.Close()
+	encoding := resp.Header.Get("Content-Encoding")
+	if (encoding != "" && encoding != "identity") || resp.ContentLength > int64(maxBytes) {
+		return because(ErrUnusable)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
 	if err != nil {
 		return fail()
+	}
+	if len(body) > maxBytes {
+		return because(ErrUnusable)
+	}
+	m := source.Metadata{ETag: single(resp.Header, "ETag"), FileID: single(resp.Header, "OC-FileId"), SHA256: resolver.Hash(string(body)), Size: len(body)}
+	if !nodeOK(b.space, m.FileID) || !source.ValidMetadata(m) {
+		return because(ErrUnusable)
+	}
+	return m, body, nil
+}
+
+// Reach finds out whether the configured folder can be opened, and reads
+// nothing from it.
+func (b *Backend) Reach(ctx context.Context) error {
+	if b == nil || b.client == nil || ctx == nil {
+		return ErrUnavailable
+	}
+	resp, err := b.open(ctx, strings.TrimSuffix(b.prefix, "/"))
+	if err == nil {
+		resp.Body.Close()
+	}
+	return err
+}
+
+// open sends one GET request. Only an answer with status 200 is returned.
+func (b *Backend) open(ctx context.Context, path string) (*http.Response, error) {
+	u := b.base
+	u.Path = path
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return nil, ErrUnavailable
 	}
 	req.Header.Set("Accept", "application/octet-stream")
 	req.Header.Set("Accept-Encoding", "identity")
@@ -184,22 +234,23 @@ func (b *Backend) Snapshot(ctx context.Context, relativePath string, maxBytes in
 	req.Header.Set("User-Agent", "gc-context")
 	resp, err := b.send(req)
 	if err != nil {
-		return fail()
+		if errors.Is(err, ErrSignIn) {
+			return nil, ErrSignIn
+		}
+		return nil, ErrUnavailable
 	}
-	defer resp.Body.Close()
-	encoding := resp.Header.Get("Content-Encoding")
-	if resp.StatusCode != http.StatusOK || (encoding != "" && encoding != "identity") || resp.ContentLength > int64(maxBytes) {
-		return fail()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return resp, nil
+	case http.StatusUnauthorized:
+		err = ErrSignIn
+	case http.StatusForbidden, http.StatusNotFound, http.StatusGone:
+		err = ErrDenied
+	default:
+		err = ErrUnavailable
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, int64(maxBytes)+1))
-	if err != nil || len(body) > maxBytes {
-		return fail()
-	}
-	m := source.Metadata{ETag: single(resp.Header, "ETag"), FileID: single(resp.Header, "OC-FileId"), SHA256: resolver.Hash(string(body)), Size: len(body)}
-	if !nodeOK(b.space, m.FileID) || !source.ValidMetadata(m) {
-		return fail()
-	}
-	return m, body, nil
+	resp.Body.Close()
+	return nil, err
 }
 
 // send signs one GET request and sends it. A server can stop accepting a token

@@ -102,6 +102,10 @@ func (t *tokens) ask(ctx context.Context) (string, time.Duration, error) {
 		return fail()
 	}
 	defer resp.Body.Close()
+	// RFC 6749, 5.2: a refusal is 400 or 401.
+	if resp.StatusCode == http.StatusBadRequest || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		return "", 0, ErrSignIn
+	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxTokenAnswer+1))
 	if err != nil || resp.StatusCode != http.StatusOK || len(raw) > maxTokenAnswer {
 		return fail()

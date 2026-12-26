@@ -100,7 +100,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.16 | Edition: 0.1.0 development | Last edited: 2026-12-25T22:46:24+00:00
+Document revision: rev.17 | Edition: 0.1.0 development | Last edited: 2026-12-26T10:19:27+00:00
 
 ## Connecting an AI program
 
@@ -269,6 +269,40 @@ Your keys, approval, policy and files stay. If the new version does not work, th
 ```bash
 sudo gc-context lab update -back
 ```
+
+## Files from GoreeCloud Drive
+
+On a machine where Context is set up as a service, it can also read files from GoreeCloud Drive. It never writes there. Use made-up files only.
+
+1. In the identity provider, make an account for programs, only for Context. What it needs is in [FOUNDATION](FOUNDATION.md), "GoreeCloud Drive and sign-in through an identity provider".
+2. In Drive, share one folder with it, for viewing only.
+3. Connect. It shows what it will do, asks for a yes, and then for the secret, which is not shown:
+
+```sh
+sudo gc-context lab connect -drive https://drive.example.org \
+  -sign-in https://id.example.org/realms/home/protocol/openid-connect/token \
+  -account context-reader -folder 'ID-OF-THE-FOLDER'
+```
+
+4. List files in the policy with a path that starts with `drive/`, and approve them. For `Trips/Oslo.md` in that folder, the path is `drive/Trips/Oslo.md`.
+
+How it works:
+
+- **One job, one account.** `gc-context-drive` fetches the files that the policy lists, once a minute. It is the only job that may use the network. It cannot read your other files, the keys or the policy folder.
+- **The secret** is in one file that only an administrator can read. systemd hands it to the job each time. It is not in a backup.
+- **Copies are never passed off as current.** The job writes down when it last saw all files in Drive. An approval ends at most five minutes after that moment, whatever happens.
+- **A change needs a new look.** If a file changes in Drive, nothing is served until a person approves it, like any other file.
+- **Withdrawn means gone.** When Drive refuses a file, its copy is deleted in the next round.
+
+| What happens | What the asker hears |
+| --- | --- |
+| A file changed | A refusal, without a reason |
+| A file or the folder was withdrawn, or the sign-in is refused | Context cannot read one of the approved files any more |
+| Drive or the identity provider has not answered for up to five minutes | Context cannot check the files at the moment |
+
+In the last two cases it goes on by itself. `gc-context status` says what is wrong, and `sudo journalctl -u gc-context-drive -n 20` shows more. `sudo gc-context lab disconnect` takes the job, its account, the secret and the copies away. Going back to an earlier version works only if the connection is the same as before that update.
+
+Limits: one connection, 200 files, 64 KB for each. Inside a container, systemd can pass the secret on only if `/run/credentials` is a shared mount.
 
 ## Backup and restore
 

@@ -27,10 +27,12 @@ if [ -z "${1:-}" ]; then
   cp /etc/login.defs /etc/ld.so.cache "$r/etc/"; : > "$r/etc/machine-id"; : > "$r/etc/fstab"
   mkdir -p "$r/root/scripts"; cp "$dir/gc-context" "$r/root/"; cp scripts/check-install.sh "$r/root/scripts/"
   [ -z "${GC_CONTEXT_EARLIER:-}" ] || cp "$GC_CONTEXT_EARLIER" "$r/root/earlier"
-  mkdir "$dir/bin"; chmod 755 "$dir" "$dir/bin"; chmod -R go+rX,go-w "$r"; chmod 1777 "$r/tmp"; chmod 700 "$r/root"; chmod 600 "$r/etc/shadow" "$r/etc/gshadow"
+  # systemd hands secrets to a job through this folder. Inside a container that
+  # works only if the folder passes new mounts on.
+  mkdir "$dir/bin" "$dir/given"; chmod 755 "$dir" "$dir/bin" "$dir/given"; chmod -R go+rX,go-w "$r"; chmod 1777 "$r/tmp"; chmod 700 "$r/root"; chmod 600 "$r/etc/shadow" "$r/etc/gshadow"
   # Extra capabilities count only inside the container's own user namespace.
   podman run -d --name "$name" --systemd=always --network none --hostname throwaway --cap-add sys_admin,net_admin,sys_ptrace \
-    -v /usr:/usr:ro -v "$dir/bin:/usr/local/bin" --rootfs "$r" /usr/lib/systemd/systemd >/dev/null
+    -v /usr:/usr:ro -v "$dir/bin:/usr/local/bin" -v "$dir/given:/run/credentials:rshared" --rootfs "$r" /usr/lib/systemd/systemd >/dev/null
   booted() { for _ in $(seq 100); do s=$(podman exec "$name" systemctl is-system-running 2>/dev/null || true); [[ $s = running || $s = degraded ]] && return; sleep 0.2; done; }
   check() { podman exec -e GC_CONTEXT_DISPOSABLE_MACHINE=yes ${GC_CONTEXT_EARLIER:+-e GC_CONTEXT_EARLIER=/root/earlier} "$name" /bin/bash /root/scripts/check-install.sh "$1" /root/gc-context; }
   booted; check here; check before-restart; podman restart -t 5 "$name" >/dev/null; booted; check after-restart
@@ -314,6 +316,76 @@ done
 [ $hits -ge 6 ] || fail "only $hits interruptions hit the restore"
 "$gc" lab restore -from $D/one -key /tmp/backup.key -yes >/dev/null 2>/tmp/e || fail "restore after the interruptions"; issue; ask >/dev/null; "$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal"
 umount $D; rmdir $D; same /tmp/before "something was left behind"; ok "Restoring was cut off at $hits different moments. Each time it could be cleaned up and done again"
+
+# A made-up Drive with a made-up identity provider, on this machine only. What it
+# does is in the file "mood".
+T=/tmp/made-up-drive; mkdir -p $T/files/trips; chmod 700 $T; echo 'Boat at nine.' > $T/files/trips/lake.md; echo ok > $T/mood; key=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
+printf '[req]\ndistinguished_name=d\n[d]\n' > $T/tls.conf; openssl req -config $T/tls.conf -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 2 -keyout $T/tls.key -out $T/tls.pem -subj /CN=made-up -addext 'subjectAltName=IP:127.0.0.1' 2>/dev/null
+cat > $T/drive.py <<'DRIVE'
+import base64, hashlib, http.server, json, os, ssl, sys, urllib.parse
+top, key = sys.argv[1], sys.stdin.readline().strip()
+class H(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    def log_message(self, *a): print(self.command, self.path, flush=True)
+    def say(self, code, body=b"", **h):
+        self.send_response(code); self.send_header("Content-Length", str(len(body)))
+        for k, v in h.items(): self.send_header(k.replace("_", "-"), v)
+        self.end_headers(); self.wfile.write(body)
+    def mood(self): return open(top + "/mood").read().strip()
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        good = "Basic " + base64.b64encode(("reader:" + key).encode()).decode()
+        if self.path != "/token" or self.headers["Authorization"] != good or body != b"grant_type=client_credentials&scope=openid": return self.say(401)
+        self.say(200, json.dumps({"access_token": "made-up-token-1234", "token_type": "Bearer", "expires_in": 60}).encode())
+    def do_GET(self):
+        root = "/dav/spaces/space!folder"; p = urllib.parse.unquote(self.path)
+        if self.mood() == "down": return self.say(503)
+        if self.headers["Authorization"] != "Bearer made-up-token-1234": return self.say(401)
+        if self.mood() == "closed" or not p.startswith(root): return self.say(404)
+        name = top + "/files" + p[len(root):]
+        if os.path.isdir(name): return self.say(200)
+        if not os.path.isfile(name): return self.say(404)
+        body = open(name, "rb").read(); self.say(200, body, ETag='"%s"' % hashlib.sha1(body).hexdigest(), OC_FileId="space!" + hashlib.sha1(name.encode()).hexdigest())
+s = http.server.ThreadingHTTPServer(("127.0.0.1", 18443), H); c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); c.load_cert_chain(top + "/tls.pem", top + "/tls.key")
+s.socket = c.wrap_socket(s.socket, server_side=True); s.serve_forever()
+DRIVE
+echo "$key" | python3 $T/drive.py $T > $T/log 2>&1 & drive=$!; sleep 1
+connect() { echo "$1" | "$gc" lab connect -drive https://127.0.0.1:18443 -sign-in https://127.0.0.1:18443/token -account reader -folder 'space!folder' -ca $T/tls.pem -yes; }
+look() { systemctl start gc-context-drive.service; }; saw() { look 2>/tmp/e || fail "the look into Drive failed"; }
+"$gc" lab install -yes >/dev/null 2>/tmp/e || fail "setup"; snapshot | grep -v "^$C/policy.json " > /tmp/mid; whole() { find $B $C -printf '%p %y %m %U %G\n' | grep -v -E "$B/(service|issuer|agent)/|$B d|install.json" | sort; }; whole > /tmp/whole
+# The policy is left to the person who changed it.
+gone() { snapshot | grep -v "^$C/policy.json " | diff /tmp/mid - > /tmp/e || fail "$1"; whole | diff /tmp/whole - > /tmp/e || fail "$1"; [ -z "$(ls $B/files/drive 2>/dev/null)" ] || fail "$1"; }
+refused 'refused the sign-in' connect "$(printf '%048d' 0)"; gone "a failed connection left something"; echo closed > $T/mood
+refused 'does not let this account open the folder' connect "$key"; gone "a failed connection left something"; echo down > $T/mood
+refused 'does not answer' connect "$key"; gone "a failed connection left something"; echo ok > $T/mood
+ok "A wrong secret, a folder that is not shared and a Drive that is down were each explained, and nothing was left"
+connect "$key" > /tmp/s 2>/tmp/e || fail "connection"; grep -q 'is connected' /tmp/s; systemctl is-enabled -q gc-context-drive.timer || fail "it would not go on after a restart"
+sed -i 's|{"id": "status", "path": "status.md", "kind": "knowledge"}|&, {"id": "lake", "path": "drive/trips/lake.md", "kind": "knowledge"}|; s|\["rule", "status"\]|["rule", "status", "lake"]|' $C/policy.json
+saw; issue; ask > /tmp/a; grep -q 'Boat at nine' /tmp/a || fail "no answer from Drive"; grep -q 'Backup finished' /tmp/a; if grep -v -E '^(GET|POST /token)' $T/log | grep -q .; then fail "it did more than read"; fi
+ok "After connecting and approving, the agent got a file from Drive, and Context only read there"
+for u in gc-context gc-context-issuer gc-context-agent gc-context-root gc-context-drive nobody; do refused 'Permission denied' as $u cat $B/drive/secret; done
+for f in $B/files/status.md $C/policy.json $B/files/drive/trips/lake.md; do refused 'Permission denied' as gc-context-drive cat $f; done
+if grep -r -l -F "$key" /etc $B /run /var/log 2>/dev/null | grep -v "^$B/drive/secret$" | grep -q . || journalctl --no-pager | grep -q -F "$key"; then fail "the secret is somewhere else too"; fi
+ok "Only an administrator can read the secret, it is in no other place, and the job that fetches sees no other files"
+# From here on the schedule rests, so that it cannot answer for a look of this check.
+systemctl stop gc-context-drive.timer gc-context-drive.service
+echo 'Boat at ten.' > $T/files/trips/lake.md; saw; refused 'refused the request' ask; issue; ask > /tmp/a; grep -q 'Boat at ten' /tmp/a || fail "not the new text"
+echo closed > $T/mood; if look 2>/dev/null; then fail "nobody heard of it"; fi; refused 'cannot read one of your approved files' ask; [ ! -e $B/files/drive/trips/lake.md ] || fail "the copy is still there"
+echo ok > $T/mood; saw; systemctl start gc-context-renew.service; ask > /tmp/a; grep -q 'Boat at ten' /tmp/a || fail "it did not go on by itself"
+echo down > $T/mood; if look 2>/dev/null; then fail "nobody heard of it"; fi; refused '' systemctl start gc-context-renew.service; ask >/dev/null || fail "it stopped at once"; echo ok > $T/mood; saw; systemctl start gc-context-renew.service
+ok "A change in Drive needed a new approval, a withdrawn file was gone at once, and nothing was renewed while Drive was down"
+systemctl start gc-context-drive.timer; sleep 3; /tmp/next lab update -yes >/dev/null 2>/tmp/e || fail "update while connected"; systemctl is-active -q gc-context-drive.timer || fail "the schedule is gone"; saw; ask >/dev/null; $G lab update -back -yes >/dev/null 2>/tmp/e || fail "back while connected"; saw; ask >/dev/null
+$G lab backup -to /tmp/b1 -key /tmp/b1.key > /tmp/s 2>/tmp/e || fail "backup while connected"; grep -q 'Not in it: 1 files' /tmp/s; rm /tmp/b1 /tmp/b1.key
+$G lab disconnect -yes > /tmp/s 2>/tmp/e || fail "disconnecting"; grep -q 'policy still lists files from Drive: lake' /tmp/s; gone "disconnecting left something"; ok "Updating, going back and saving worked while connected, and disconnecting left nothing"
+a=$(date +%s%N); connect "$key" >/dev/null 2>/tmp/e || fail "connection"; took=$(( $(date +%s%N) - a )); hits=0
+for i in $(seq 12); do
+  "$gc" lab disconnect -yes >/tmp/e 2>&1 || grep -q 'not connected' /tmp/e || fail "after interruption $i"; gone "interruption $i left something behind"
+  echo "$key" > $T/key; setsid "$gc" lab connect -drive https://127.0.0.1:18443 -sign-in https://127.0.0.1:18443/token -account reader -folder 'space!folder' -ca $T/tls.pem -yes < $T/key >/dev/null 2>&1 & pid=$!
+  sleep "$(printf '%d.%09d' $((took*i/14/1000000000)) $((took*i/14%1000000000)))"; target=$pid; [ $((i%2)) = 0 ] || target=-$pid; kill -KILL -- $target 2>/dev/null || true
+  code=0; wait $pid 2>/dev/null || code=$?; sleep 1; if [ $code = 137 ]; then hits=$((hits+1)); fi
+done
+[ $hits -ge 6 ] || fail "only $hits interruptions hit the connection"; "$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal"; kill $drive; wait $drive 2>/dev/null || true; rm -r $T; same /tmp/before "something was left behind"
+ok "Connecting was cut off at $hits different moments. Each time it could be cleaned up, and removing Context took everything with it"
 
 # The short commands, the way a person uses them: on a terminal, with answers
 # typed only after each question.

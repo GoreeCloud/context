@@ -114,6 +114,9 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(w, http.StatusOK, current{Digest: d.CatalogDigest, Head: b.Head})
+	case r.URL.Path == "/v1/origin" && r.Method == http.MethodGet:
+		// Whether Drive can be asked, and nothing about any file.
+		reply(w, http.StatusOK, s.home.origin())
 	case r.URL.Path == "/v1/keys" && r.Method == http.MethodGet:
 		// Public keys and the agent's name.
 		k, e := s.anchor.Signed()
@@ -425,7 +428,7 @@ func (h *Home) exchange(ctx context.Context, sign func(context.Context) (questio
 			p, e = h.send(ctx, q)
 		}
 		if again || !errors.Is(e, ErrUnproven) && (!errors.Is(e, ErrRefused) || !h.overtaken(ctx, q)) {
-			return p, e
+			return p, h.why(ctx, e, time.Now())
 		}
 	}
 }

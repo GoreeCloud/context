@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -42,6 +43,10 @@ For a machine with systemd, as an administrator:
   restore   set Context up on an empty machine with the files of a backup
   remove    stop it and take away everything that install made
   renew     extend the last approval while nothing changed; install schedules it
+
+  connect     also read files from GoreeCloud Drive, never write there
+  disconnect  stop that, and delete the secret and the copies
+  fetch       bring the files that the policy lists; connect schedules it
 
 For running each job under its own account by hand:
 
@@ -226,6 +231,116 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 			return e
 		}
 		return show(i)
+	case "fetch":
+		where := f.String("source", "", "file that says where the Drive is")
+		secret := f.String("secret", "", "file with the secret of the account")
+		policy := f.String("policy", "", "policy file")
+		to := f.String("to", "", "folder for the copies, which nothing else may use")
+		if e := noHome(); e != nil {
+			return e
+		}
+		if *to == "" {
+			return errors.New("-to is required")
+		}
+		b, e := lab.LoadRemote(*where, *secret)
+		if e != nil {
+			return e
+		}
+		p, e := lab.LoadPolicy(*policy)
+		if e != nil {
+			return e
+		}
+		// The group of the folder reads the copies. Nobody else does.
+		syscall.Umask(0027)
+		c, e := lab.Fetch(ctx, b, p, *to, time.Now)
+		if e != nil {
+			return e
+		}
+		if c.State != lab.FetchOK {
+			return fmt.Errorf("the look into GoreeCloud Drive ended with: %s", c.State)
+		}
+		fmt.Fprintf(out, "%d files are as in GoreeCloud Drive.\n", len(c.Files))
+		return nil
+	case "connect":
+		r := lab.Remote{Version: 1}
+		f.StringVar(&r.Drive, "drive", "", "address of GoreeCloud Drive, for example https://drive.example.org")
+		f.StringVar(&r.SignIn, "sign-in", "", "token address of GoreeCloud Identity, for example https://id.example.org/realms/home/protocol/openid-connect/token")
+		f.StringVar(&r.Client, "account", "", "name of the account for programs in Identity")
+		f.StringVar(&r.Folder, "folder", "", "ID of the one folder that is shared with it")
+		f.StringVar(&r.Space, "whole-drive", "", "instead of -folder: ID of a Drive that Context may read completely")
+		ca := f.String("ca", "", "file with your own certificate authority, if you use one")
+		plan := f.Bool("plan", false, "only show what would be made")
+		yes := f.Bool("yes", false, "for scripts: do not ask, and read the secret from the input")
+		if e := noHome(); e != nil {
+			return e
+		}
+		if (r.Folder == "") == (r.Space == "") {
+			return errors.New("use either -folder or -whole-drive")
+		}
+		if r.Folder != "" {
+			r.Space, _, _ = strings.Cut(r.Folder, "!")
+		}
+		if *ca != "" {
+			raw, e := os.ReadFile(*ca)
+			if e != nil {
+				return errors.New("the certificate authority cannot be read")
+			}
+			r.CA = string(raw)
+		}
+		// Everything but the secret is checked before anyone types it.
+		if _, e := r.Open(strings.Repeat("x", 32)); e != nil {
+			return e
+		}
+		m, e := setup.Real()
+		if e != nil {
+			return e
+		}
+		what, e := m.PlanConnect(r)
+		if e != nil {
+			return e
+		}
+		if *plan {
+			_, e = io.WriteString(out, what)
+			return e
+		}
+		if !*yes {
+			if e = askYes(ctx, in, notes, errNotChanged, "a script can use -yes", "connect it", func() error { _, e := io.WriteString(notes, what); return e }); e != nil {
+				return e
+			}
+		}
+		secret, e := askSecret(ctx, in, notes, !*yes)
+		if e != nil {
+			return e
+		}
+		text, e := m.Connect(ctx, r, secret)
+		if e != nil {
+			return e
+		}
+		_, e = io.WriteString(out, text)
+		return e
+	case "disconnect":
+		yes := f.Bool("yes", false, "for scripts: do not ask")
+		if e := noHome(); e != nil {
+			return e
+		}
+		m, e := setup.Real()
+		if e != nil {
+			return e
+		}
+		if !*yes {
+			if e = askYes(ctx, in, notes, errNotChanged, "a script can use -yes", "disconnect it", func() error {
+				_, e := io.WriteString(notes, "This ends the connection to GoreeCloud Drive and deletes the secret and the copies here. Your files in Drive stay as they are.\n")
+				return e
+			}); e != nil {
+				return e
+			}
+		}
+		text, e := m.Disconnect(ctx)
+		if e != nil {
+			return e
+		}
+		_, e = io.WriteString(out, text)
+		return e
 	case "install":
 		plan := f.Bool("plan", false, "only show what would be made")
 		yes := f.Bool("yes", false, "for scripts: do not ask")

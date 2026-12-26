@@ -32,7 +32,7 @@ This is a lab version: use made-up files only.
   sudo gc-context ask "When is the trip?"
 
 Help with one thing: gc-context help TOPIC
-  files, approve, ask, backup, root-key, update, remove
+  files, drive, approve, ask, backup, root-key, update, remove
 
 Everything else: gc-context lab
 `
@@ -47,6 +47,27 @@ var topics = map[string]string{
 
 A file that is not in the policy is never given to anyone. After you change a
 file or the policy, Context stops answering until you approve again.
+`,
+	"drive": `Files from GoreeCloud Drive
+
+Context can read files from GoreeCloud Drive too. It never writes there.
+
+1. In Identity, make an account for programs, only for Context.
+2. In Drive, share one folder with it, for viewing only.
+3. Connect. It asks for the secret of that account, and does not show it:
+   sudo gc-context lab connect -h
+4. List files in /etc/gc-context/policy.json with a path that starts with
+   "drive/", for example "drive/Trips/Oslo.md". Then approve them:
+   sudo gc-context approve
+
+Once a minute Context looks whether the files are still the same. If you change
+one, it stops answering until you approve again. If Drive does not answer for five
+minutes, it stops too, because its copies could be out of date, and goes on by
+itself later.
+
+Is it well?    sudo gc-context status
+What went on?  sudo journalctl -u gc-context-drive -n 20
+End it:        sudo gc-context lab disconnect
 `,
 	"approve": `Approving
 
@@ -177,7 +198,7 @@ func help(args []string, out io.Writer) error {
 	if len(args) == 1 {
 		var ok bool
 		if text, ok = topics[args[0]]; !ok {
-			return errors.New("there is no help with that name. Topics: files, approve, ask, backup, root-key, update, remove")
+			return errors.New("there is no help with that name. Topics: files, drive, approve, ask, backup, root-key, update, remove")
 		}
 	} else if len(args) > 1 {
 		return errors.New("one topic at a time")
