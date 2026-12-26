@@ -1,6 +1,7 @@
-// Package opencloud is a read-only WebDAV snapshot backend for OpenCloud.
-// It issues only GET requests below one configured folder. It has no default
-// server, follows no redirects, uses no proxy and never lists directories.
+// Package opencloud is a read-only WebDAV snapshot backend for OpenCloud, and
+// for GoreeCloud Drive, which is built on it. To the file server it issues only
+// GET requests below one configured folder. It has no default server, follows
+// no redirects, uses no proxy and never lists directories.
 package opencloud
 
 import (
@@ -31,11 +32,16 @@ type Config struct {
 	SpaceID string
 	// Set exactly one. Folder is a path inside the space, for example
 	// "GoreeCloud/Projects/Example". FolderID is the stable ID of a folder in
-	// that space, for an account that was only given a share of it.
+	// that space, for an account that was only given a share of it. Whole
+	// opens the entire space, for one that holds nothing else.
 	Folder   string
 	FolderID string
+	Whole    bool
+	// Set either Username and Token, which OpenCloud accepts as an app token,
+	// or SignIn, the only way into Drive.
 	Username string
 	Token    string
+	SignIn   *SignIn
 	RootCAs  *x509.CertPool // Optional private CA. Nil uses system roots.
 }
 
@@ -45,8 +51,10 @@ type Backend struct {
 	base   url.URL
 	prefix string
 	space  string
-	// A closure keeps the credential out of formatted or logged values.
+	// Exactly one is set. A closure keeps the credential out of formatted or
+	// logged values.
 	authorize func(*http.Request)
+	tokens    *tokens
 }
 
 var _ source.Backend = (*Backend)(nil)
@@ -78,42 +86,61 @@ func credentialOK(s string, token bool) bool {
 
 func New(c Config) (*Backend, error) {
 	u, err := url.Parse(c.Origin)
-	if err != nil || u.Hostname() == "" || c.Origin != "https://"+u.Host || !spaceOK(c.SpaceID) || (c.Folder == "") == (c.FolderID == "") || !credentialOK(c.Username, false) || !credentialOK(c.Token, true) {
+	if err != nil || u.Hostname() == "" || c.Origin != "https://"+u.Host || !spaceOK(c.SpaceID) {
 		return nil, ErrUnavailable
 	}
-	root := c.FolderID
-	if c.Folder != "" {
-		if !source.ValidPath(c.Folder) {
+	root := ""
+	switch {
+	case c.Folder != "" && c.FolderID == "" && !c.Whole && source.ValidPath(c.Folder):
+		root = c.SpaceID + "/" + c.Folder
+	case c.FolderID != "" && c.Folder == "" && !c.Whole && nodeOK(c.SpaceID, c.FolderID):
+		root = c.FolderID
+	case c.Whole && c.Folder == "" && c.FolderID == "":
+		root = c.SpaceID
+	default:
+		return nil, ErrUnavailable
+	}
+	b := &Backend{
+		base:   url.URL{Scheme: "https", Host: u.Host},
+		prefix: "/dav/spaces/" + root + "/",
+		space:  c.SpaceID,
+		client: newClient(c.RootCAs),
+	}
+	if c.SignIn != nil {
+		if c.Username != "" || c.Token != "" {
 			return nil, ErrUnavailable
 		}
-		root = c.SpaceID + "/" + c.Folder
-	} else if !nodeOK(c.SpaceID, c.FolderID) {
+		if b.tokens, err = newTokens(*c.SignIn, newClient(c.RootCAs), time.Now); err != nil {
+			return nil, ErrUnavailable
+		}
+		return b, nil
+	}
+	if !credentialOK(c.Username, false) || !credentialOK(c.Token, true) {
 		return nil, ErrUnavailable
 	}
 	user, token := c.Username, c.Token
-	return &Backend{
-		base:      url.URL{Scheme: "https", Host: u.Host},
-		prefix:    "/dav/spaces/" + root + "/",
-		space:     c.SpaceID,
-		authorize: func(r *http.Request) { r.SetBasicAuth(user, token) },
-		client: &http.Client{
-			Timeout: 15 * time.Second,
-			// A redirect could carry the request to another host.
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-			Transport: &http.Transport{
-				Proxy:                  nil,
-				DialContext:            (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
-				TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: c.RootCAs},
-				TLSHandshakeTimeout:    5 * time.Second,
-				ResponseHeaderTimeout:  10 * time.Second,
-				MaxResponseHeaderBytes: 64 * 1024,
-				DisableCompression:     true,
-				ForceAttemptHTTP2:      true,
-				MaxIdleConns:           4,
-				IdleConnTimeout:        30 * time.Second,
-			},
+	b.authorize = func(r *http.Request) { r.SetBasicAuth(user, token) }
+	return b, nil
+}
+
+func newClient(roots *x509.CertPool) *http.Client {
+	return &http.Client{
+		Timeout: 15 * time.Second,
+		// A redirect could carry the request to another host.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport: &http.Transport{
+			Proxy:                  nil,
+			DialContext:            (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+			TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+			TLSHandshakeTimeout:    5 * time.Second,
+			ResponseHeaderTimeout:  10 * time.Second,
+			MaxResponseHeaderBytes: 64 * 1024,
+			DisableCompression:     true,
+			ForceAttemptHTTP2:      true,
+			MaxIdleConns:           4,
+			IdleConnTimeout:        30 * time.Second,
 		},
-	}, nil
+	}
 }
 
 // single returns a header only when the server sent it exactly once.
@@ -151,12 +178,11 @@ func (b *Backend) Snapshot(ctx context.Context, relativePath string, maxBytes in
 	if err != nil {
 		return fail()
 	}
-	b.authorize(req)
 	req.Header.Set("Accept", "application/octet-stream")
 	req.Header.Set("Accept-Encoding", "identity")
 	req.Header.Set("Cache-Control", "no-cache")
 	req.Header.Set("User-Agent", "gc-context")
-	resp, err := b.client.Do(req)
+	resp, err := b.send(req)
 	if err != nil {
 		return fail()
 	}
@@ -174,4 +200,28 @@ func (b *Backend) Snapshot(ctx context.Context, relativePath string, maxBytes in
 		return fail()
 	}
 	return m, body, nil
+}
+
+// send signs one GET request and sends it. A server can stop accepting a token
+// before its time, for example after its keys changed. Then a new token is
+// fetched once. A token that was new already is not replaced.
+func (b *Backend) send(req *http.Request) (*http.Response, error) {
+	if b.tokens == nil {
+		b.authorize(req)
+		return b.client.Do(req)
+	}
+	refused := ""
+	for {
+		token, fresh, err := b.tokens.get(req.Context(), refused)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := b.client.Do(req)
+		if err != nil || resp.StatusCode != http.StatusUnauthorized || fresh || refused != "" {
+			return resp, err
+		}
+		resp.Body.Close()
+		refused = token
+	}
 }

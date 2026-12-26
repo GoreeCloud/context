@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.22 | Edition: 0.1.0 development | Last edited: 2026-12-25T19:25:02+00:00
+Document revision: rev.23 | Edition: 0.1.0 development | Last edited: 2026-12-26T09:11:39+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -376,3 +376,33 @@ Evidence, with the same 12 made-up files and questions, at a limit of 4,096 byte
 | 6 that ask for two things | 5 | 6 | |
 
 The six questions were written for this change, by the same person who wrote the files.
+
+## GoreeCloud Drive and sign-in through an identity provider
+
+Drive is built on OpenCloud, so the same reader works for both. Only the way in differs. OpenCloud takes a user name and an app token. Drive takes a token from an OpenID Connect provider, and `SignIn` fetches one with the secret of an account for programs.
+
+- The secret goes to the provider only, and the token to the file server only. Neither can be printed. The token is kept in memory and never written down.
+- A token is used until shortly before its end. An answer without an end, with an end more than an hour away, or with a refresh token is refused.
+- If the server refuses a token before its time, one new token is fetched. A second refusal ends the attempt.
+- `Whole` opens an entire space, for one that holds nothing else. It is never the default.
+
+What the account needs at the provider:
+
+- The token names Drive as its audience and carries a role that Drive knows.
+- The provider answers with a `name` for the account. Drive creates no account without one.
+- The reader asks for the scope `openid`. Without it, the provider does not tell Drive whose token it is, and Drive refuses the token.
+
+Result with a throwaway Drive and a throwaway GoreeCloud Identity, 2026-12-26, made-up accounts and files, tokens of 20 seconds:
+
+| What happened | What the reader saw |
+| --- | --- |
+| One folder shared for viewing only | Files readable. The server refused overwriting, creating, deleting, and everything outside the folder |
+| Tokens ran out | It signed in again. No read failed in 70 seconds |
+| The share ended | Refused at the next read, and readable again after a new share |
+| The account was switched off, or its secret replaced | Refused when the token ended, after 10 and 11 seconds |
+| The provider did not answer | Files readable until the token ended, then refused. It recovered by itself |
+| Drive did not answer, or restarted | Refused. It recovered by itself |
+
+With the usual tokens of five minutes, a switched-off account can read for up to five minutes. Ending the share works at once.
+
+Not covered: a real Drive, changing the keys of the provider, large folders, and use by the service.

@@ -4,6 +4,7 @@ package gateway
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"os"
 	"testing"
@@ -30,8 +31,13 @@ func TestLivePipeline(t *testing.T) {
 		SharedID   string            `json:"shared_id"`
 		Files      map[string]string `json:"files"`
 		Credential string            `json:"credential"`
+		CA         string            `json:"ca"`
 	}
-	var k struct{ Username, Token string }
+	var k struct {
+		Username, Token, Secret string
+		TokenURL                string `json:"token_url"`
+		ClientID                string `json:"client_id"`
+	}
 	raw, e := os.ReadFile(path)
 	if e != nil || json.Unmarshal(raw, &c) != nil {
 		t.Fatal("live configuration is not readable")
@@ -40,7 +46,17 @@ func TestLivePipeline(t *testing.T) {
 	if e != nil || json.Unmarshal(raw, &k) != nil {
 		t.Fatal("live credential is not readable")
 	}
-	live, e := opencloud.New(opencloud.Config{Origin: c.Origin, SpaceID: c.SpaceID, FolderID: c.SharedID, Username: k.Username, Token: k.Token})
+	cfg := opencloud.Config{Origin: c.Origin, SpaceID: c.SpaceID, FolderID: c.SharedID, Username: k.Username, Token: k.Token}
+	if k.TokenURL != "" {
+		cfg.SignIn = &opencloud.SignIn{TokenURL: k.TokenURL, ClientID: k.ClientID, Secret: k.Secret}
+	}
+	if c.CA != "" {
+		raw, e := os.ReadFile(c.CA)
+		if cfg.RootCAs = x509.NewCertPool(); e != nil || !cfg.RootCAs.AppendCertsFromPEM(raw) {
+			t.Fatal("private authority is not readable")
+		}
+	}
+	live, e := opencloud.New(cfg)
 	if e != nil {
 		t.Fatal("backend configuration refused")
 	}
