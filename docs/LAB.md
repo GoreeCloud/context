@@ -100,7 +100,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.15 | Edition: 0.1.0 development | Last edited: 2026-12-25T19:25:02+00:00
+Document revision: rev.16 | Edition: 0.1.0 development | Last edited: 2026-12-25T22:46:24+00:00
 
 ## Connecting an AI program
 
@@ -212,6 +212,30 @@ The agent's folder must be writable for the agent's account, because it keeps it
 ## When Context says it is busy
 
 Each account may ask 60 questions at once and then 2 a second. After that, Context answers "busy" until a few seconds have passed. Nothing is wrong with the question or the approval. If it keeps happening, one of the programs under that account asks too often.
+
+## The short way
+
+For a machine that uses systemd. Use one that you can throw away, and made-up files only.
+
+```bash
+go build ./cmd/gc-context
+sudo ./gc-context setup
+```
+
+This leads you through four steps: install, look and approve, ask, and save a backup. You can stop at any point. Run it again, and it goes on from there. Afterwards:
+
+```bash
+sudo gc-context status
+sudo gc-context approve
+sudo gc-context ask "When is the trip?"
+gc-context help
+```
+
+- `status` says whether everything is well and what to do next. It changes nothing.
+- `approve` shows what is new or changed and asks for a typed yes.
+- `ask` shows what an AI on this machine would get for a question. It is not an answer in words. Add `-json` for the form that programs read.
+
+Each command still does its work under the account that may do it. That account gets no terminal, only a pipe to answer into.
 
 ## Setting it up as a service
 

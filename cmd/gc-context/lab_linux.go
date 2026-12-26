@@ -141,6 +141,8 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		return nil
 	case "review":
 		policy := f.String("policy", "", "policy file")
+		short := f.Bool("json", false, "only print in short what differs from the last approval")
+		color := f.Bool("color", false, "use color, also when this is not a terminal")
 		h, e := open()
 		if e != nil {
 			return e
@@ -153,7 +155,10 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		if e != nil {
 			return e
 		}
-		return r.Print(out, colorful(out))
+		if *short {
+			return show(r.Difference())
+		}
+		return r.Print(out, *color || colorful(out))
 	case "issue":
 		policy := f.String("policy", "", "policy file")
 		keys := keysFlag("folder with issuer.key")

@@ -89,18 +89,23 @@ type log struct {
 	Version int     `json:"version"`
 	Made    []made  `json:"made"`
 	Update  *change `json:"update,omitempty"`
+	Backup  int64   `json:"backup_at,omitempty"` // The last one that was read back whole.
 }
 
 // Machine is everything setup touches. Tests replace it.
 type Machine struct {
 	root string // Put before every path. Empty on a real machine.
 	run  func(ctx context.Context, name string, args ...string) error
-	own  func(path string, uid, gid int) error
-	id   func(kind, name string) (int, bool)
-	busy func(uids []int) string
-	self func() (io.ReadCloser, error)
-	ping func() error
-	init func(m *Machine, now time.Time) error
+	// look is run, but it returns what the tool wrote.
+	look func(ctx context.Context, name string, args ...string) (string, error)
+	// child runs the installed program under another account.
+	child func(ctx context.Context, uid, gid int, groups []int, args ...string) (string, error)
+	own   func(path string, uid, gid int) error
+	id    func(kind, name string) (int, bool)
+	busy  func(uids []int) string
+	self  func() (io.ReadCloser, error)
+	ping  func() error
+	init  func(m *Machine, now time.Time) error
 	// pause waits as long as a program may need to fail after it started.
 	pause func()
 	// before runs before each change to a file. Only tests set it.
@@ -137,7 +142,7 @@ func Real() (*Machine, error) {
 	if st, e := os.Stat("/run/systemd/system"); e != nil || !st.IsDir() {
 		return nil, errors.New("this needs a Linux machine that uses systemd")
 	}
-	return &Machine{run: command, own: os.Lchown, id: lookup, busy: running,
+	return &Machine{run: command, look: output, child: runAs, own: os.Lchown, id: lookup, busy: running,
 		self: func() (io.ReadCloser, error) { return os.Open("/proc/self/exe") },
 		ping: func() error {
 			c, e := net.DialTimeout("unix", socket, 2*time.Second)
@@ -154,6 +159,11 @@ func Real() (*Machine, error) {
 // command runs a system tool from a fixed place, with nothing from the caller's
 // environment.
 func command(ctx context.Context, name string, args ...string) error {
+	_, e := output(ctx, name, args...)
+	return e
+}
+
+func output(ctx context.Context, name string, args ...string) (string, error) {
 	path := ""
 	for _, d := range []string{"/usr/sbin", "/usr/bin", "/sbin", "/bin"} {
 		if st, e := os.Stat(filepath.Join(d, name)); e == nil && st.Mode().IsRegular() && st.Mode()&0111 != 0 {
@@ -162,17 +172,18 @@ func command(ctx context.Context, name string, args ...string) error {
 		}
 	}
 	if path == "" {
-		return fmt.Errorf("%s is not installed", name)
+		return "", fmt.Errorf("%s is not installed", name)
 	}
 	ctx, stop := context.WithTimeout(ctx, 2*time.Minute)
 	defer stop()
 	c := exec.CommandContext(ctx, path, args...)
 	c.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL=C"}
 	c.Dir = "/"
-	if out, e := c.CombinedOutput(); e != nil {
-		return fmt.Errorf("%s %s failed: %s", name, strings.Join(args, " "), strings.TrimSpace(string(out)))
+	out, e := c.CombinedOutput()
+	if e != nil {
+		return "", fmt.Errorf("%s %s failed: %s", name, strings.Join(args, " "), strings.TrimSpace(string(out)))
 	}
-	return nil
+	return string(out), nil
 }
 
 func lookup(kind, name string) (int, bool) {
@@ -308,8 +319,8 @@ func Plan() string {
 }
 
 const (
-	approveCommand = `sudo -u gc-context-issuer ` + program + ` lab issue -home ` + base + `/issuer -keys ` + base + `/issuer-keys -policy ` + policy
-	askCommand     = `sudo -u gc-context-agent ` + program + ` lab ask -home ` + base + `/agent -agent-key-file ` + base + `/agent-keys/agent.key`
+	approveCommand = `sudo gc-context approve`
+	askCommand     = `sudo gc-context ask "What is the status?"`
 )
 
 // Next says what a person has to do after Install.

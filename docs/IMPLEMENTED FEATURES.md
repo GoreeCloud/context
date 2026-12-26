@@ -2,7 +2,7 @@
 
 No production software functionality is verified. The repository was initialized with a README and Apache-2.0 LICENSE; this documentation change establishes planning only. No server, connector, compiler, CLI, MCP endpoint, user interface, deployment or performance result is claimed. Future entries must identify exact revision, platform, test and limitations.
 
-Document revision: rev.21 | Edition: 0.1.0 planning | Last edited: 2026-12-25T19:25:02+00:00
+Document revision: rev.22 | Edition: 0.1.0 planning | Last edited: 2026-12-25T22:46:24+00:00
 
 Development branch: offline Go compiler and fixture CLI, exact required pins, workspace/project and source filtering, external allow flags, deterministic ordering and byte budget. VPS Go 1.27.5 vet/build and all fixture tests passed; compiler coverage 85.0%, CLI 78.9%. No live authorization or model tokens measured.
 
@@ -39,3 +39,5 @@ Limits for each operating system account in the lab, for questions, lookups, del
 Signed answers in the lab: every answer is bound to its question and checked against a chain of keys that ends in the root key. Changed, swapped, repeated and foreign answers are thrown away. Tested with a program in between, on made-up files.
 
 Backup and restore in the lab: `lab backup` saves the files and the policy in one encrypted file, and `lab restore` sets Context up from it on an empty machine. Private keys and approvals are never saved, so a person approves again afterwards. Tested only on throwaway machines.
+
+Short commands for a lab on systemd: `setup`, a guided first use that can be stopped and continued, and `status`, `approve`, `ask` and `help`. Tested only on throwaway machines.

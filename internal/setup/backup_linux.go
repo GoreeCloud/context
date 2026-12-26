@@ -109,22 +109,8 @@ func (m *Machine) gather() (*Backup, error) {
 	if b.Policy, _, e = readSome(outside(m.at(policy)), maxSaved); e != nil {
 		return nil, fmt.Errorf("the policy cannot be saved: %w", e)
 	}
-	approved := map[string]string{}
-	if raw, _, e := readSome(outside(m.at(base+"/issuer/approved.json")), maxSaved); e == nil {
-		var a struct {
-			At     int64 `json:"approved_at"`
-			Policy struct {
-				Files []struct{ ID, Path string }
-			}
-			Files map[string]struct{ SHA256 string }
-		}
-		if json.Unmarshal(raw, &a) == nil {
-			b.Approved = a.At
-			for _, f := range a.Policy.Files {
-				approved[f.Path] = a.Files[f.ID].SHA256
-			}
-		}
-	}
+	var approved map[string]string
+	b.Approved, approved = m.lastApproval()
 	root, e := os.OpenRoot(m.at(files))
 	if e != nil {
 		return nil, fmt.Errorf("the files cannot be read: %w", e)
@@ -243,6 +229,10 @@ func (m *Machine) Save(to, keyFile string, now time.Time) (string, error) {
 	}
 	var s strings.Builder
 	fmt.Fprintf(&s, "Saved and read back: %q\n%s", to, b.About(now))
+	m.log.Backup = b.Saved
+	if m.save() != nil {
+		s.WriteString("The backup is good, but \"gc-context status\" will not show it, because the setup record cannot be written.\n")
+	}
 	if made {
 		fmt.Fprintf(&s, "A new backup key was made: %q\n", keyFile)
 	}
