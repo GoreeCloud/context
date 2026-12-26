@@ -163,7 +163,11 @@ func at(n int64) func() int64 { return func() int64 { return n } }
 // Many requests at once while time goes on. Each one reads the clock when it is
 // its turn, so none looks as if the clock had been set back.
 func TestManyWhileTimeGoesOn(t *testing.T) {
-	l, e := Init(t.TempDir(), 1000)
+	d := t.TempDir()
+	if e := os.Chmod(d, 0700); e != nil {
+		t.Fatal(e)
+	}
+	l, e := Init(d, 1000)
 	if e != nil {
 		t.Fatal(e)
 	}
