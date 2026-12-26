@@ -29,7 +29,7 @@ type resolvedInput struct {
 
 func run(args []string, in io.Reader, out io.Writer) error {
 	if len(args) != 1 || (args[0] != "compile-fixture" && args[0] != "compile-resolved-fixture") {
-		return errors.New("usage: gc-context {compile-fixture|compile-resolved-fixture} < trusted-fixture.json, or gc-context lab")
+		return errors.New("usage: gc-context {compile-fixture|compile-resolved-fixture} < trusted-fixture.json, or gc-context help")
 	}
 	raw, err := io.ReadAll(io.LimitReader(in, maxInput+1))
 	if err != nil || len(raw) > maxInput {
@@ -56,9 +56,14 @@ func run(args []string, in io.Reader, out io.Writer) error {
 }
 func main() {
 	args := os.Args[1:]
+	if len(args) == 0 && easy("help") {
+		args = []string{"help"}
+	}
 	var err error
 	if len(args) > 0 && args[0] == "lab" {
 		err = labCommand(args[1:], os.Stdin, os.Stdout, os.Stderr)
+	} else if len(args) > 0 && easy(args[0]) {
+		err = easyCommand(args, os.Stdin, os.Stdout, os.Stderr)
 	} else {
 		err = run(args, os.Stdin, os.Stdout)
 	}

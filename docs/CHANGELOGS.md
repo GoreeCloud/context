@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.23 | Edition: 0.1.0 planning | Last edited: 2026-12-25T19:25:02+00:00
+Document revision: rev.24 | Edition: 0.1.0 planning | Last edited: 2026-12-25T22:46:24+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -52,3 +52,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-25: added `lab backup` and `lab restore`. A backup is one file under AES-256-GCM with a random key that is kept in a file of its own. It holds the files and the policy, never a private key or an approval. No release.
 
 2026-12-25: with a question, the file that fits best comes whole if it is at most 1,000 bytes and there is still room, so that a question for two things does not get half an answer. No release.
+
+2026-12-25: added `gc-context setup`, `status`, `approve`, `ask` and `help`, so that nobody has to type the long lab commands. `lab review` can print what differs in short (`-json`). The time of the last backup is noted in the setup record. No release.

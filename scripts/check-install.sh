@@ -315,6 +315,49 @@ done
 "$gc" lab restore -from $D/one -key /tmp/backup.key -yes >/dev/null 2>/tmp/e || fail "restore after the interruptions"; issue; ask >/dev/null; "$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal"
 umount $D; rmdir $D; same /tmp/before "something was left behind"; ok "Restoring was cut off at $hits different moments. Each time it could be cleaned up and done again"
 
+# The short commands, the way a person uses them: on a terminal, with answers
+# typed only after each question.
+cat > /tmp/type.py <<'TYPE'
+import os, pty, re, select, sys, time
+# type.py COMMAND... ; the answers come from the environment, as WORDS=ANSWER lines.
+talk = [x.split("=", 1) for x in os.environ["TALK"].split("\n") if x]
+pid, f = pty.fork()
+if pid == 0: os.execvp(sys.argv[1], sys.argv[1:])
+seen, all_, end = b"", b"", time.time() + 90
+while time.time() < end:
+    if select.select([f], [], [], 0.2)[0]:
+        try: x = os.read(f, 65536)
+        except OSError: break
+        if not x: break
+        seen += x; all_ += x
+    if talk and talk[0][0].encode() in seen:
+        time.sleep(0.3); os.write(f, talk[0][1].encode() + b"\n"); talk.pop(0); seen = b""
+code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+sys.stdout.write(re.sub(r"\x1b\[[0-9;]*m", "", all_.decode()).replace("\r\n", "\n"))
+sys.exit(code or (9 if talk else 0))
+TYPE
+typed() { local t=$1; shift; TALK=$t python3 /tmp/type.py "$@"; }
+D=/tmp/drive; mkdir $D; mount -t tmpfs none $D
+"$gc" status > /tmp/s; grep -q 'Set up        no' /tmp/s && grep -q 'gc-context setup' /tmp/s || fail "status before setup"; same /tmp/before "status changed something"
+refused 'needs a terminal' "$gc" setup; same /tmp/before "changed without a terminal"
+if typed $'Type yes to install it=no' "$gc" setup > /tmp/s 2>&1; then fail "no was taken as yes"; fi; grep -q 'go on from here' /tmp/s; same /tmp/before "changed after a no"
+if typed $'Type yes to install it=yes\nType yes to approve exactly this=no' "$gc" setup > /tmp/s 2>&1; then fail "no was taken as yes"; fi; grep -q 'nothing was approved' /tmp/s; refused 'did not answer' $G ask
+$G status > /tmp/s; grep -q 'not yet, so nothing is answered' /tmp/s && grep -q 'gc-context approve' /tmp/s || fail "status before approval"
+ok "The guided setup stopped when someone said no, and said how to go on"
+typed $'Type yes to approve exactly this=yes\nNew file for the backup=one.backup\nNew file for the backup='$D$'/one\nFile for its key=/tmp/guided.key' $G setup > /tmp/s 2>&1 || { cp /tmp/s /tmp/e; fail "guided setup"; }
+for w in 'Done already' 'Approved. It renews itself until' 'From status, the whole file' '| Backup finished.' 'A full path starts with /' 'Saved and read back' 'Context is ready' 'Running       yes, since today' 'renews itself until' '2, unchanged since you approved them' 'Last backup   today' 'help root-key'; do grep -qF -- "$w" /tmp/s || { cp /tmp/s /tmp/e; fail "the guided setup did not say: $w"; }; done
+runs || fail "not running"; "$gc" lab backup -check $D/one -key /tmp/guided.key >/dev/null
+ok "Started again, it went on from there: approval, a question and a backup"
+typed '' $G setup > /tmp/s 2>&1 || fail "setup when all is done"; grep -q 'set up already' /tmp/s; if grep -q 'Type yes' /tmp/s; then fail "it asked again"; fi
+$G ask What is the status? > /tmp/a || fail "ask"; grep -qF '| Backup finished.' /tmp/a && grep -qF 'Rule that always goes along: rule' /tmp/a || fail "answer"; $G ask -json "What is the status?" | python3 -c 'import json,sys; assert json.load(sys.stdin)["entries"]'
+$G ask Who won the chess championship > /tmp/a; grep -q 'Nothing in your approved files matches' /tmp/a || fail "no match"
+printf 'New line.\033[2J\n' >> $B/files/status.md; $G status > /tmp/s; grep -q 'stopped, because something changed' /tmp/s && grep -q 'Different since you approved: status' /tmp/s || fail "a change was not shown"; refused 'did not answer' $G ask
+refused 'would not be on the screen' $G approve; typed 'Type yes to approve exactly this=yes' $G approve > /tmp/s 2>&1 || { cp /tmp/s /tmp/e; fail "approve"; }; grep -q 'status (status.md): CHANGED' /tmp/s && grep -qF 'New line.<U+001B>[2J' /tmp/s || fail "the change was not shown"
+$G ask What is the status? > /tmp/a; grep -qF 'New line.<U+001B>[2J' /tmp/a || fail "ask after the change"; if grep -q $'\033' /tmp/a /tmp/s; then fail "a file controlled the terminal"; fi
+systemctl stop gc-context.service; $G status > /tmp/s; grep -q 'Running       no' /tmp/s && grep -q 'systemctl start gc-context.service' /tmp/s || fail "status while stopped"; refused 'not running' $G ask; refused 'not running' $G approve; systemctl start gc-context.service
+$G status > /tmp/s; grep -q 'unchanged since you approved them' /tmp/s; ok "The short commands showed what changed, asked before approving, and said what to do next"
+"$gc" lab remove -yes -delete-files >/dev/null 2>/tmp/e || fail "removal"; umount $D; rmdir $D; rm /tmp/guided.key; same /tmp/before "something was left behind"
+
 useradd --system gc-context-agent; snapshot > /tmp/b2; refused 'gc-context-agent already exists' "$gc" lab install -yes; same /tmp/b2 "changed something"; userdel gc-context-agent
 ok "An account that was already there was left alone"
 mkdir /etc/systemd/system/gc-context.service.d; refused 'already exists' "$gc" lab install -yes; rmdir /etc/systemd/system/gc-context.service.d

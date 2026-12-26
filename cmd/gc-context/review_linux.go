@@ -45,39 +45,54 @@ func confirm(ctx context.Context, in io.Reader, notes io.Writer, r lab.Review, c
 // askYes shows something and waits for a person to type yes to it. Anything
 // else ends in no.
 func askYes(ctx context.Context, in io.Reader, notes io.Writer, no error, script, what string, print func() error) error {
+	s, e := askLine(ctx, in, notes, no, script, "\nType yes to "+what+", or anything else to stop: ", print)
+	if e != nil {
+		return e
+	}
+	if len(s) > 200 || !strings.EqualFold(strings.TrimSpace(s), "yes") {
+		return no
+	}
+	return nil
+}
+
+// askLine shows something, asks, and returns the one line that a person typed
+// after the question was on the screen.
+func askLine(ctx context.Context, in io.Reader, notes io.Writer, no error, script, question string, before ...func() error) (string, error) {
 	// Otherwise "yes | gc-context lab issue" would accept anything unseen.
 	if f, ok := in.(*os.File); ok && !terminal(f) {
-		return fmt.Errorf("%w: a typed answer needs a terminal; %s", no, script)
+		return "", fmt.Errorf("%w: a typed answer needs a terminal; %s", no, script)
 	}
 	if f, ok := notes.(*os.File); ok && !terminal(f) {
-		return fmt.Errorf("%w: the question would not be on the screen; do not redirect the messages of this command", no)
+		return "", fmt.Errorf("%w: the question would not be on the screen; do not redirect the messages of this command", no)
 	}
-	if e := print(); e != nil {
-		return no
+	for _, print := range before {
+		if e := print(); e != nil {
+			return "", no
+		}
 	}
 	// A yes that was typed or pasted before the question appeared does not count.
 	if f, ok := in.(*os.File); ok {
 		const flush, input = 0x540B, 0 // TCFLSH, TCIFLUSH
 		if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), flush, input); e != 0 {
-			return no
+			return "", no
 		}
 	}
-	if _, e := fmt.Fprintf(notes, "\nType yes to %s, or anything else to stop: ", what); e != nil {
-		return no
+	if _, e := io.WriteString(notes, question); e != nil {
+		return "", no
 	}
 	answer := make(chan string, 1)
 	go func() {
-		s, _ := bufio.NewReader(io.LimitReader(in, 256)).ReadString('\n')
+		s, _ := bufio.NewReader(io.LimitReader(in, 4096)).ReadString('\n')
 		answer <- s
 	}()
 	select {
 	case <-ctx.Done():
-		return no
+		return "", no
 	case s := <-answer:
 		// A line cut short, for example by a closed terminal, is not an answer.
-		if !strings.HasSuffix(s, "\n") || !strings.EqualFold(strings.TrimSpace(s), "yes") {
-			return no
+		if !strings.HasSuffix(s, "\n") {
+			return "", no
 		}
+		return strings.TrimSuffix(s, "\n"), nil
 	}
-	return nil
 }

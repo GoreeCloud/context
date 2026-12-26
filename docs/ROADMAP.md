@@ -13,7 +13,7 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.18 | Edition: 0.1.0 planning | Last edited: 2026-12-25T15:24:03+00:00
+Document revision: rev.19 | Edition: 0.1.0 planning | Last edited: 2026-12-25T22:46:24+00:00
 
 Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
 
@@ -48,3 +48,5 @@ Limits for each account added to the lab: a flood from one program no longer sto
 Signed answers added to the lab. The one who asks checks them against its own copy of the key list. Next: run Context as a real service on one server with made-up files, then connect it through GoreeCloud Mesh.
 
 Backup and restore added to the lab. Next: run Context as a real service on one server with made-up files.
+
+The lab runs on one server with made-up files, and a backup from there was restored on a throwaway machine. Short commands and a guided setup added. Next: use them for the first update on that server, then read real sources.

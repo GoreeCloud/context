@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,13 @@ func TestReviewShowsPolicyChanges(t *testing.T) {
 	if v.Files[1].State != "same" || len(v.Files[1].Settings) != 5 || !v.Changed() || v.Code == before || v.Regrant {
 		t.Fatalf("%+v", v)
 	}
+	short := func(first bool, files int, isNew, changed, gone []string, rules bool) {
+		t.Helper()
+		if d := v.Difference(); !reflect.DeepEqual(d, Difference{first, files, isNew, changed, gone, rules}) {
+			t.Errorf("%+v", d)
+		}
+	}
+	short(false, 2, nil, []string{"note"}, nil, false)
 	has(t, printed(t, v), `SETTING CHANGED: kind was "knowledge" and is now "instruction"`, "external_allowed was false and is now true", "May go to outside services.")
 
 	r.policy = was
@@ -108,6 +116,7 @@ func TestReviewShowsPolicyChanges(t *testing.T) {
 	if v = r.review(); !v.Regrant || !v.Changed() || v.Code == before {
 		t.Fatalf("%+v", v)
 	}
+	short(false, 2, nil, nil, nil, true)
 	has(t, printed(t, v), "CHANGED: who may receive what", "Destination cloud (outside service) may receive at most 10 bytes of: rule")
 
 	r.policy = was
@@ -117,6 +126,14 @@ func TestReviewShowsPolicyChanges(t *testing.T) {
 		t.Fatalf("%+v", v)
 	}
 	has(t, printed(t, v), "note: REMOVED from the policy")
+	short(false, 1, nil, nil, []string{"note"}, true)
+	r.policy = was
+	r.write("note.md", "Something else.")
+	v = r.review()
+	short(false, 2, nil, []string{"note"}, nil, false)
+	r = setup(t)
+	v = r.review()
+	short(true, 2, []string{"rule", "note"}, nil, nil, false)
 }
 
 // What is published must be exactly what was shown.

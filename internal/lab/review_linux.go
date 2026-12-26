@@ -95,6 +95,29 @@ func (r Review) Changed() bool {
 	return r.First || r.Regrant || len(r.Gone) > 0 || slices.ContainsFunc(r.Files, func(f FileReview) bool { return f.State != "same" || len(f.Settings) > 0 })
 }
 
+// Difference says in short what differs from the last approval.
+type Difference struct {
+	First   bool     `json:"first"`
+	Files   int      `json:"files"`
+	New     []string `json:"new,omitempty"`
+	Changed []string `json:"changed,omitempty"` // The text, or how the policy treats it.
+	Gone    []string `json:"gone,omitempty"`
+	Rules   bool     `json:"rules_changed"` // Who may receive what, or a required topic.
+}
+
+func (r Review) Difference() Difference {
+	d := Difference{First: r.First, Files: len(r.Files), Gone: r.Gone, Rules: r.Regrant}
+	for _, f := range r.Files {
+		switch {
+		case f.State == "new":
+			d.New = append(d.New, f.ID)
+		case f.State != "same" || len(f.Settings) > 0:
+			d.Changed = append(d.Changed, f.ID)
+		}
+	}
+	return d
+}
+
 // Review reads the policy's files and compares them with the last approval. It
 // needs no key and changes nothing.
 func (h *Home) Review(ctx context.Context, p Policy) (Review, error) {

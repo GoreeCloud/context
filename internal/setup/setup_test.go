@@ -30,6 +30,8 @@ type fake struct {
 	stopped  map[string]bool
 	starts   map[string]int // Since the last reset, as systemd counts them.
 	failWhen func(command string) bool
+	shown    string // What systemctl show prints.
+	asked    func(uid, gid int, groups []int, args []string) (string, error)
 }
 
 var errFake = errors.New("made-up failure")
@@ -84,6 +86,10 @@ func newFake(t *testing.T) *fake {
 				delete(f.groups, last)
 			}
 			return nil
+		},
+		look: func(ctx context.Context, name string, args ...string) (string, error) { return f.shown, f.step("look") },
+		child: func(ctx context.Context, uid, gid int, groups []int, args ...string) (string, error) {
+			return f.asked(uid, gid, groups, args)
 		},
 		own: func(string, int, int) error { return f.step("own") },
 		id: func(kind, name string) (int, bool) {
