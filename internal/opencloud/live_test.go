@@ -2,14 +2,17 @@ package opencloud
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
-	"time"
 
+	"github.com/GoreeCloud/context/internal/compiler"
 	"github.com/GoreeCloud/context/internal/resolver"
 )
 
@@ -27,11 +30,36 @@ type liveConfig struct {
 	Files      map[string]string `json:"files"`  // Name to SHA-256.
 	Denied     []string          `json:"denied"` // Paths in the space, checked by status only.
 	Credential string            `json:"credential"`
+	CA         string            `json:"ca"` // Optional private authority.
 }
 
+// An app token, or an account for programs at an identity provider.
 type liveCredential struct {
 	Username string `json:"username"`
 	Token    string `json:"token"`
+	TokenURL string `json:"token_url"`
+	ClientID string `json:"client_id"`
+	Secret   string `json:"secret"`
+}
+
+// live completes a configuration with the private settings.
+func live(t *testing.T, c liveConfig, k liveCredential, cfg Config) *Backend {
+	t.Helper()
+	cfg.Origin, cfg.SpaceID, cfg.Username, cfg.Token = c.Origin, c.SpaceID, k.Username, k.Token
+	if k.TokenURL != "" {
+		cfg.SignIn = &SignIn{TokenURL: k.TokenURL, ClientID: k.ClientID, Secret: k.Secret}
+	}
+	if c.CA != "" {
+		raw, e := os.ReadFile(c.CA)
+		if cfg.RootCAs = x509.NewCertPool(); e != nil || !cfg.RootCAs.AppendCertsFromPEM(raw) {
+			t.Fatal("private authority is not readable")
+		}
+	}
+	b, e := New(cfg)
+	if e != nil {
+		t.Fatal("backend configuration refused")
+	}
+	return b
 }
 
 func loadPrivate(t *testing.T, path string, out any) {
@@ -58,7 +86,8 @@ func TestLive(t *testing.T) {
 	var k liveCredential
 	loadPrivate(t, path, &c)
 	loadPrivate(t, c.Credential, &k)
-	client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// The same way in as the backend, for requests that the backend never sends.
+	way := live(t, c, k, Config{FolderID: c.SharedID})
 	status := func(method, dav, body string, auth bool) int {
 		t.Helper()
 		r, e := http.NewRequest(method, c.Origin, strings.NewReader(body))
@@ -66,10 +95,12 @@ func TestLive(t *testing.T) {
 			t.Fatal("request")
 		}
 		r.URL.Path = "/dav/spaces/" + dav
+		var resp *http.Response
 		if auth {
-			r.SetBasicAuth(k.Username, k.Token)
+			resp, e = way.send(r)
+		} else {
+			resp, e = way.client.Do(r)
 		}
-		resp, e := client.Do(r)
 		if e != nil {
 			t.Fatal("transport failed")
 		}
@@ -87,14 +118,10 @@ func TestLive(t *testing.T) {
 
 	reads := 0
 	for name, cfg := range map[string]Config{"by path": {Folder: c.Shared}, "by folder id": {FolderID: c.SharedID}} {
-		cfg.Origin, cfg.SpaceID, cfg.Username, cfg.Token = c.Origin, c.SpaceID, k.Username, k.Token
-		b, e := New(cfg)
-		if e != nil {
-			t.Fatal("backend configuration refused")
-		}
+		b := live(t, c, k, cfg)
 		ok := true
 		for file, digest := range c.Files {
-			m, body, e := b.Snapshot(context.Background(), file, 4096)
+			m, body, e := b.Snapshot(context.Background(), file, compiler.MaxContentBytes)
 			if e != nil {
 				ok = false
 				continue
@@ -117,6 +144,7 @@ func TestLive(t *testing.T) {
 		break
 	}
 	refused("create in shared folder", status("PUT", c.SharedID+"/created-by-reader.md", "SYNTHETIC", true))
+	refused("delete shared file", status("DELETE", c.SharedID+"/"+first(c.Files), "", true))
 	refused("create folder", status("MKCOL", c.SharedID+"/created-by-reader", "", true))
 	refused("sibling by path", status("GET", c.SpaceID+"/"+c.Unshared+"/"+c.Private, "", true))
 	refused("sibling by folder id", status("GET", c.UnsharedID+"/"+c.Private, "", true))
@@ -125,12 +153,16 @@ func TestLive(t *testing.T) {
 	}
 	// Still intact after the refused writes.
 	for name, cfg := range map[string]Config{"by path": {Folder: c.Shared}, "by folder id": {FolderID: c.SharedID}} {
-		cfg.Origin, cfg.SpaceID, cfg.Username, cfg.Token = c.Origin, c.SpaceID, k.Username, k.Token
-		b, _ := New(cfg)
+		b := live(t, c, k, cfg)
 		for file, digest := range c.Files {
-			if m, _, e := b.Snapshot(context.Background(), file, 4096); e == nil && m.SHA256 != digest {
+			if m, _, e := b.Snapshot(context.Background(), file, compiler.MaxContentBytes); e == nil && m.SHA256 != digest {
 				t.Errorf("%s: shared file changed", name)
 			}
 		}
 	}
+}
+
+func first(files map[string]string) string {
+	names := slices.Sorted(maps.Keys(files))
+	return names[0]
 }
