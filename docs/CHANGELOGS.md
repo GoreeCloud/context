@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.27 | Edition: 0.1.0 planning | Last edited: 2026-12-26T10:19:27+00:00
+Document revision: rev.28 | Edition: 0.1.0 planning | Last edited: 2026-12-26T22:27:33+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -60,3 +60,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-26: the reader for OpenCloud also reads from GoreeCloud Drive. It can sign in with an account for programs at an identity provider, and it can open a whole space. Not used by the service yet. No release.
 
 2026-12-26: the lab can read approved files from GoreeCloud Drive: `lab connect` and `lab disconnect`. A separate job fetches them, only it may use the network, and nothing is served for more than five minutes after the last look into Drive. No release.
+
+2026-12-26: instructions can be read by section (`by_section`, `always`), and files can have 1 MB. Fixed: a question could be refused when two overlapped and the clock moved to the next second. An earlier version refuses a policy with the new settings. No release.

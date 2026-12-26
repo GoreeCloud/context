@@ -42,7 +42,9 @@ const (
 	maxChecked  = 1024 * 1024
 	// maxFetched keeps one round well below the minute until the next one.
 	maxFetched = 200
-	fetchTime  = 45 * time.Second
+	// maxTogether is far more than one question can be about.
+	maxTogether = 8 * 1024 * 1024
+	fetchTime   = 45 * time.Second
 )
 
 // Remote says where the files are. It holds no secret.
@@ -110,6 +112,7 @@ const (
 	FetchSignIn   = "sign-in"  // The account cannot sign in.
 	FetchDenied   = "denied"   // Drive does not give this account a file, or the folder.
 	FetchUnusable = "unusable" // A file is empty, too long or not text.
+	FetchTooMuch  = "too-much" // All files together are too long.
 )
 
 // Checked is what the last round found. It names files, never their content.
@@ -215,9 +218,14 @@ func Fetch(ctx context.Context, from Remotely, p Policy, to string, clock func()
 	if len(want) == 0 {
 		folder()
 	}
+	together := 0
 	for _, x := range want {
 		m, body, e := from.Snapshot(ctx, x, compiler.MaxContentBytes)
 		s := reason(e)
+		if together += len(body); together > maxTogether {
+			trouble(FetchTooMuch, x)
+			break
+		}
 		if s == FetchOK && !utf8.Valid(body) {
 			s = FetchUnusable
 		}
@@ -402,7 +410,7 @@ func (h *Home) why(ctx context.Context, e error, now time.Time) error {
 		return e
 	}
 	switch o.State {
-	case FetchSignIn, FetchDenied, FetchUnusable:
+	case FetchSignIn, FetchDenied, FetchUnusable, FetchTooMuch:
 		return ErrShut
 	}
 	if o.Until <= now.Unix() {

@@ -431,6 +431,12 @@ func TestReasonForARefusal(t *testing.T) {
 	d.bad["trip.md"] = opencloud.ErrDenied
 	r.fetch(d, now)
 	hear(ErrShut, "cannot read one of the owner's approved files")
+	delete(d.bad, "trip.md")
+	raw, _ := json.Marshal(Checked{Version: 1, At: now.Unix(), Tried: now.Unix(), State: FetchTooMuch, File: "trip.md", Files: map[string]Origin{}})
+	if e := os.WriteFile(filepath.Join(r.files, Drive, checkedName), raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	hear(ErrShut, "cannot read one of the owner's approved files")
 	d.bad["trip.md"] = opencloud.ErrSignIn
 	r.fetch(d, now)
 	hear(ErrShut, "cannot read one of the owner's approved files")
@@ -472,5 +478,32 @@ func TestOriginTellsLittle(t *testing.T) {
 	}
 	if w := newRecorder(s, "POST", "/v1/origin", ""); w.Code != 404 {
 		t.Fatal(w.Code)
+	}
+}
+
+func TestTooMuchFromDrive(t *testing.T) {
+	to := filepath.Join(t.TempDir(), Drive)
+	if e := os.Mkdir(to, 0700); e != nil {
+		t.Fatal(e)
+	}
+	r := &remote{files: map[string]string{}, bad: map[string]error{}}
+	var paths []string
+	for i := range 9 {
+		n := fmt.Sprint(i, ".md")
+		r.files[n] = strings.Repeat("a", 1024*1024)
+		paths = append(paths, "drive/"+n)
+	}
+	look := func(p ...string) Checked {
+		c, e := Fetch(context.Background(), r, from(p...), to, time.Now)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return c
+	}
+	if c := look(paths...); c.State != FetchTooMuch || c.File != "8.md" || c.At != 0 {
+		t.Fatalf("%s %s %d", c.State, c.File, c.At)
+	}
+	if c := look(paths[:8]...); c.State != FetchOK || len(c.Files) != 8 {
+		t.Fatal(c.State)
 	}
 }

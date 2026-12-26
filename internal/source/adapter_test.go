@@ -147,7 +147,7 @@ func TestMetadata(t *testing.T) {
 	if m, e := DecodeMetadata([]byte(raw)); e != nil || m.Size != 1 {
 		t.Fatalf("metadata %v", e)
 	}
-	for _, v := range []string{strings.Replace(raw, `"size":1`, `"size":1,"SIZE":2`, 1), strings.Replace(raw, `"size":1`, `"size":0`, 1), strings.Replace(raw, `"size":1`, `"size":999999`, 1), strings.Replace(raw, `"size":1`, `"size":1,"extra":true`, 1), strings.Replace(raw, `\"r1\"`, `W/\"r1\"`, 1), raw + "{}"} {
+	for _, v := range []string{strings.Replace(raw, `"size":1`, `"size":1,"SIZE":2`, 1), strings.Replace(raw, `"size":1`, `"size":0`, 1), strings.Replace(raw, `"size":1`, `"size":1048577`, 1), strings.Replace(raw, `"size":1`, `"size":1,"extra":true`, 1), strings.Replace(raw, `\"r1\"`, `W/\"r1\"`, 1), raw + "{}"} {
 		if _, e := DecodeMetadata([]byte(v)); e == nil {
 			t.Fatalf("accepted %q", v)
 		}

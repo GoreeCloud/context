@@ -68,9 +68,12 @@ type Config struct {
 	Principal            string
 	CurrentCatalogDigest string
 }
+
+// ReplayGuard remembers used requests. It reads the clock itself, when it is the
+// request's turn.
 type ReplayGuard interface {
-	Check(scope, nonce string, expiry, now int64) error
-	Consume(scope, nonce string, expiry, now int64) error
+	Check(scope, nonce string, expiry int64, clock func() int64) error
+	Consume(scope, nonce string, expiry int64, clock func() int64) error
 }
 
 type Verifier struct {
@@ -271,6 +274,13 @@ func (v *Verifier) unused(nonce string, n int64) bool {
 	return !ok && len(v.used) < MaxReplayEntries
 }
 
+// onward returns a clock that shows now and then goes on. Work on a long document
+// takes a moment, and a guard has to know the time after it.
+func onward(now time.Time) func() int64 {
+	began := time.Now()
+	return func() int64 { return now.Add(time.Since(began)).Unix() }
+}
+
 // Plan is what a verified, unused request is permitted to read.
 type Plan struct {
 	Workspace string
@@ -281,13 +291,14 @@ type Plan struct {
 // Plan authorizes source reads for a request before any read happens. It does
 // not consume the nonce or permit disclosure; Compile must still succeed.
 func (v *Verifier) Plan(catalog, request Envelope, now time.Time) (Plan, error) {
+	clock := onward(now)
 	c, r, e := v.open(catalog, request, now)
 	if e != nil {
 		return Plan{}, ErrDenied
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if !v.unused(r.Nonce, now.Unix()) || (v.guard != nil && v.guard.Check(v.scope(), r.Nonce, r.ExpiresAt, now.Unix()) != nil) {
+	if !v.unused(r.Nonce, now.Unix()) || (v.guard != nil && v.guard.Check(v.scope(), r.Nonce, r.ExpiresAt, clock) != nil) {
 		return Plan{}, ErrDenied
 	}
 	pins, e := resolver.Permitted(c.Catalog, r.Request, now)
@@ -311,6 +322,7 @@ func (v *Verifier) Acquisition(e Envelope, now time.Time) (source.Manifest, erro
 // digest and validity windows. A nonce is consumed once a package is returned.
 // Without a durable guard, replay protection is process-local.
 func (v *Verifier) Compile(catalog, request Envelope, snapshots []resolver.Snapshot, now time.Time) (compiler.Package, error) {
+	clock := onward(now)
 	empty := compiler.Package{}
 	c, r, e := v.open(catalog, request, now)
 	if e != nil {
@@ -326,7 +338,7 @@ func (v *Verifier) Compile(catalog, request Envelope, snapshots []resolver.Snaps
 	if e != nil {
 		return empty, ErrDenied
 	}
-	if v.guard != nil && v.guard.Consume(v.scope(), r.Nonce, r.ExpiresAt, n) != nil {
+	if v.guard != nil && v.guard.Consume(v.scope(), r.Nonce, r.ExpiresAt, clock) != nil {
 		return empty, ErrDenied
 	}
 	v.used[r.Nonce] = r.ExpiresAt

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/GoreeCloud/context/internal/compiler"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 )
@@ -121,5 +122,39 @@ func TestPinMustBelongToItsSource(t *testing.T) {
 	c.Sources = append(c.Sources, Source{ID: "mail", ValidUntil: 1200, Pins: []Pin{{Ref: compiler.Ref{Source: "docs", ID: "extra", Revision: "r1"}, Kind: "knowledge", SHA256: Hash("extra")}}})
 	if p, e := Compile(c, q, s, now); !errors.Is(e, ErrCatalog) || len(p.Entries) != 0 {
 		t.Fatalf("%+v %v", p, e)
+	}
+}
+
+func TestPartsOfALongInstruction(t *testing.T) {
+	c, q, s := fixture()
+	text := "# A\none\n# B\ntwo\n"
+	s[0].Content = text
+	pin := &c.Sources[0].Pins[0]
+	pin.SHA256, pin.BySection, pin.Always = Hash(text), true, []string{"B"}
+	p, e := Compile(c, q, s, now)
+	if e != nil || len(p.Entries) != 2 || p.Entries[0].Content != "# B\ntwo\n" || p.MoreRules != 1 {
+		t.Fatalf("%+v %v", p, e)
+	}
+	many := make([]string, MaxAlways+1)
+	for i := range many {
+		many[i] = "B"
+	}
+	pin.Always = many[1:]
+	if _, e = Compile(c, q, s, now); e != nil {
+		t.Fatal(e)
+	}
+	for name, edit := range map[string]func(){
+		"names without by_section": func() { pin.BySection, pin.Always = false, []string{"B"} },
+		"empty name":               func() { pin.Always = []string{""} },
+		"long name":                func() { pin.Always = []string{strings.Repeat("B", 301)} },
+		"not text":                 func() { pin.Always = []string{"\xff"} },
+		"too many":                 func() { pin.Always = many },
+		"not an instruction":       func() { c.Sources[0].Pins[1].BySection = true },
+	} {
+		pin.BySection, pin.Always, c.Sources[0].Pins[1].BySection = true, []string{"B"}, false
+		edit()
+		if _, e := Compile(c, q, s, now); !errors.Is(e, ErrCatalog) {
+			t.Errorf("%s: %v", name, e)
+		}
 	}
 }

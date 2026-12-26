@@ -174,7 +174,7 @@ func TestFirstLookDecides(t *testing.T) {
 		{lab.FetchAway, "", "does not answer", false}, {lab.FetchAway, "a.md", "does not answer", false},
 		{lab.FetchSignIn, "", "refused the sign-in", false}, {lab.FetchSignIn, "a.md", "refused the sign-in", false},
 		{lab.FetchDenied, "", "does not let this account open the folder", false},
-		{lab.FetchDenied, "a\x1b[2Jb.md", "is not there any more", true}, {lab.FetchUnusable, "a.md", "larger than 64 KB", true},
+		{lab.FetchDenied, "a\x1b[2Jb.md", "is not there any more", true}, {lab.FetchUnusable, "a.md", "larger than 1 MB", true}, {lab.FetchTooMuch, "a.md", "together are larger than 8 MB", true},
 	} {
 		f := newFake(t)
 		f.install()

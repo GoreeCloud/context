@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.23 | Edition: 0.1.0 development | Last edited: 2026-12-26T09:11:39+00:00
+Document revision: rev.24 | Edition: 0.1.0 development | Last edited: 2026-12-26T22:27:33+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -25,7 +25,7 @@ New resolver accepts a trusted, single-workspace/project catalog of sources, exp
 - `replay` is a single-host Linux ledger. It fails closed when missing, corrupt or behind its recorded clock. Restoring an older ledger is not detectable.
 - `recordstore` keeps immutable AES-256-GCM snapshots bound to workspace, project and exact revision. Key custody, rotation and secure deletion are external.
 - `catalogstore` holds signed catalog envelopes. It stores no keys or record content.
-- `source` reads exact pinned revisions through an operator-supplied backend: up to 32 records and 1 MiB per batch, with no partial results.
+- `source` reads exact pinned revisions through an operator-supplied backend: up to 32 records and 2 MiB per batch, with no partial results.
 - `authority` orders clauses that an issuer has already classified. Equal-tier conflicts fail unless a newer founder instruction explicitly supersedes the older one. It does not interpret natural language.
 
 ## Authorize-before-read checkpoint
@@ -336,7 +336,7 @@ Evidence: tests put a program in between that changes answers in eleven ways, fa
 A request may carry a question. Context then returns the parts of the permitted files that match it, not whole files in alphabetical order. Files that together are far larger than one answer can now be used.
 
 - **The question only narrows.** The grant is checked first, and only permitted files are read and searched. A question cannot reach, name or count anything else. It is part of what the agent signs.
-- **Rules are never searched or cut.** Required instructions come first and whole, or the request is refused.
+- **Rules are never cut.** Required instructions come first and whole, or the request is refused. Only a long one that the owner marked is searched, by section; see below.
 - **Exact pieces.** Each part is an unchanged piece of one approved file, with its line numbers. Nothing is rewritten or summed up.
 - **How it ranks:** files are cut at headings and paragraphs into parts of about 700 bytes. The parts are ranked with BM25, a standard word-matching formula. Words in the file name or the heading above a part count half. At most 12 parts are returned, and at most 4 from one file.
 - **Saying no:** when nothing matches, the answer says so and tells the AI not to guess.
@@ -351,7 +351,7 @@ Evidence, with 12 made-up household files and questions written for this test:
 | 30 that share words with the files | 30 |
 | 15 that avoid the words of the files on purpose | 3 |
 
-Both tests run in CI, with bars slightly below these results. The same person wrote the files and the questions, so expect lower results on real files. Searching 4 MiB of text took about 0.3 seconds on one server; a request can read at most 1 MiB.
+Both tests run in CI, with bars slightly below these results. The same person wrote the files and the questions, so expect lower results on real files. Searching 4 MiB of text took about 0.3 seconds on one server; a request can read at most 2 MiB.
 
 Limits:
 
@@ -406,3 +406,31 @@ Result with a throwaway Drive and a throwaway GoreeCloud Identity, 2026-12-26, m
 With the usual tokens of five minutes, a switched-off account can read for up to five minutes. Ending the share works at once.
 
 Not covered: a real Drive, changing the keys of the provider, large folders, and use by the service.
+
+## Long rules by section (Linux lab)
+
+Before, a file could have 64 KB, and an instruction always went along whole. A long handbook could not be used. Now a file can have 1 MB, and an instruction can be marked to be read by section. How to use it is in the lab guide.
+
+- **Never cut.** A section comes whole or not at all. Sections named by the owner, and the text above the first heading, come with every answer, or the request is refused.
+- **The condition comes along.** A rule that matches brings the text of the headings above it, because that can say when the rule applies. It also brings everything below it, up to 8,000 bytes, because that can hold exceptions. If what is below does not fit, the answer says that something is left out.
+- **Room for both.** The best matching rule comes first. Other matching rules take at most half of the space that is left, then the facts, then more rules. At most 8 sections are chosen by the question.
+- **Two subjects:** a question about two things gets a rule for each before it gets a second one for either.
+- **Who decides:** the owner's policy, under the signature of the approval. Text in a file cannot name itself.
+- **Limits in the service:** at most four questions are worked on at the same moment. The others wait for up to five seconds and then hear that Context is busy.
+
+The code is `internal/sections` and `internal/compiler/rules.go`. It adds no dependency.
+
+Evidence, all with made-up documents:
+
+- Rules of 308 KB with 340 headings, together with two more files: an answer took 0.03 to 0.2 seconds, and showing them for approval about 2 seconds.
+- `scripts/check-install.sh`: rules of 1 MB and another 1 MB to search, as a real service. Ten questions at the same moment, five accounts, all answered. The service needed 71 MB in one run and may have 256 MB.
+- Deliberate faults in the new code, one at a time: the tests noticed all 86. The first round noticed only 56, so tests were added.
+
+**An older fault was found on the way.** A question could be refused for no reason when another one was finished first and the clock had moved to the next second in between. The record of used requests took this for a clock that was set back. It now reads the clock when it is the request's turn. A clock that is really set back is still refused, and a request that runs out while it waits is now refused too.
+
+Limits:
+
+- It matches words, not meanings. A rule that uses other words than the question is not found. That is why the owner names what always counts.
+- If a section and everything below it have more than 8,000 bytes, only the section itself comes. What is below is then only counted, unless it matches too.
+- Headings with a line under them (`===`) are not recognized. Such a document becomes one long section, which is never cut, so it can be too long to be given.
+- The approval names the sections and shows every changed line. It cannot know whether an important section was forgotten in the policy.

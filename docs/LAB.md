@@ -86,7 +86,32 @@ You decide what each file is. Text inside a file never does.
 - `kind`: `instruction`, `knowledge`, `memory`, `checkpoint` or `decision`.
 - `tier`, `topic`, `value`: instructions only. If two instructions on one topic have different values, the higher tier wins. Two at the same tier are refused.
 - `external_allowed`: whether the file may go to a grant marked `external`.
+- `by_section` and `always`: for a long instruction. See the next section.
 - `grants`: which files the agent may receive for each destination. Every grant must include each mandatory instruction.
+
+## A long document of rules
+
+A file can have up to 1 MB. A normal instruction goes along whole with every answer. That is too much for a long handbook, so you can have it read by section:
+
+```json
+{"id": "handbook", "path": "handbook.md", "kind": "instruction", "tier": "rules", "topic": "house", "value": "ours",
+ "by_section": true, "always": ["10. Privacy", "Backups"]}
+```
+
+A section is a Markdown heading (`#` to `######`) with the text below it.
+
+- **Named under `always`:** goes along with every answer, whole, with everything below it. If it does not fit, there is no answer at all.
+- **The text above the first heading** always goes along too. It is a good place for what counts everywhere.
+- **All others** go along when the question matches their words. They come whole as well, with the text of the headings above them.
+- **What is missing is said.** The answer counts the sections that it leaves out. If good matches did not fit, the AI is told to say so.
+
+Write a heading exactly, or only its beginning if no other heading begins like that. If a named section is missing or not clear, nothing can be approved.
+
+Name everything that an AI must know even when nobody asks about it. Context finds words, not meanings: a question about "the spare key" does not find a rule about "strangers".
+
+Give the agent enough room: `max_budget` in the grant, and `-budget` for `ask` and `mcp`, which is 4096 unless you change it. For one question, all files that the agent may receive can have 2 MB together.
+
+An earlier version does not understand `by_section`. Before you go back to one, take it out of the policy and approve again.
 
 ## If something is refused
 
@@ -94,13 +119,13 @@ The agent is told only that the request was refused. Common reasons:
 
 - The approval is more than five minutes old. Run `issue`.
 - A file changed after it was approved. Run `issue` and read what is new.
-- The size limit is too small for the mandatory instructions. They are never cut short.
+- The size limit is too small for the mandatory instructions, or for the sections named under `always`. They are never cut short.
 
 ## Removing it
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.17 | Edition: 0.1.0 development | Last edited: 2026-12-26T10:19:27+00:00
+Document revision: rev.18 | Edition: 0.1.0 development | Last edited: 2026-12-26T22:27:33+00:00
 
 ## Connecting an AI program
 
@@ -302,7 +327,7 @@ How it works:
 
 In the last two cases it goes on by itself. `gc-context status` says what is wrong, and `sudo journalctl -u gc-context-drive -n 20` shows more. `sudo gc-context lab disconnect` takes the job, its account, the secret and the copies away. Going back to an earlier version works only if the connection is the same as before that update.
 
-Limits: one connection, 200 files, 64 KB for each. Inside a container, systemd can pass the secret on only if `/run/credentials` is a shared mount.
+Limits: one connection, 200 files, 1 MB for each and 8 MB together. Inside a container, systemd can pass the secret on only if `/run/credentials` is a shared mount.
 
 ## Backup and restore
 

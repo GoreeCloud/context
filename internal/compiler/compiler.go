@@ -14,7 +14,7 @@ import (
 
 const (
 	MaxRecords      = 1024
-	MaxContentBytes = 65536
+	MaxContentBytes = 1024 * 1024
 	MaxBudget       = 262144
 	MaxQuestion     = 2048
 )
@@ -38,6 +38,10 @@ type Record struct {
 	Kind            string `json:"kind"`
 	Content         string `json:"content"`
 	ExternalAllowed bool   `json:"external_allowed"`
+	// BySection is for a long instruction. Then only a part of its sections is
+	// given, each of them whole; see rules.go.
+	BySection bool     `json:"by_section,omitempty"`
+	Always    []string `json:"always,omitempty"`
 }
 
 // Policy must be constructed by a trusted caller, never by an untrusted agent.
@@ -62,6 +66,8 @@ type Entry struct {
 	Required bool   `json:"required"`
 	// Lines is set when Content is only a part of the record.
 	Lines *Lines `json:"lines,omitempty"`
+	// Section names a part of an instruction by the headings above it.
+	Section string `json:"section,omitempty"`
 }
 
 // Lines says which lines of a record were taken, counted from 1.
@@ -80,6 +86,12 @@ type Package struct {
 	// NoMatch counts permitted optional records that share no word with the
 	// question, or too few.
 	NoMatch int `json:"no_match,omitempty"`
+	// MoreRules counts the other sections of instructions that are not given:
+	// they do not match the question, or only a little, or there is none.
+	MoreRules int `json:"more_rules,omitempty"`
+	// RulesLeftOut counts sections that match the question well but are not
+	// given, because they did not fit or enough others match better.
+	RulesLeftOut int `json:"rules_left_out,omitempty"`
 }
 
 // ValidQuestion accepts ordinary text of a limited size. Empty means no question.
@@ -138,6 +150,9 @@ func Compile(p Policy, records []Record) (Package, error) {
 		if _, ok := eligible[r.Ref]; ok {
 			return empty, ErrInvalid
 		}
+		if r.BySection && r.Kind != "instruction" || !r.BySection && len(r.Always) > 0 {
+			return empty, ErrInvalid
+		}
 		eligible[r.Ref] = r
 	}
 	// Required instruction pins originate in policy, not in supplied record metadata.
@@ -169,23 +184,36 @@ func Compile(p Policy, records []Record) (Package, error) {
 		return a.Revision < b.Revision
 	})
 	out := Package{Entries: []Entry{}}
+	parted, e := mandatory(&out, p, ordered)
+	if e != nil {
+		return empty, e
+	}
+	// Whatever has to go along is in by now, or this has failed. The other
+	// sections of rules may take half of what is left, so that there is room for
+	// what the question is about. Afterwards they get what nothing else needed.
+	var later []choice
+	if p.Question != "" {
+		later = parted.match(&out, p)
+	}
 	for i, r := range ordered {
-		if p.Question != "" && !required[r.Ref] {
-			// Required records come first, so they are complete by now.
+		if required[r.Ref] {
+			continue
+		}
+		if p.Question != "" {
+			// Required records come first, so only optional ones are left.
 			addMatching(&out, p, ordered[i:])
 			break
 		}
 		n := len(r.Content)
 		if n > p.ContentBudget-out.ContentBytes {
-			if required[r.Ref] {
-				return empty, ErrBudget
-			}
 			out.OmittedForBudget++
 			continue
 		}
-		out.Entries = append(out.Entries, Entry{Ref: r.Ref, Kind: r.Kind, Content: r.Content, Required: required[r.Ref]})
+		out.Entries = append(out.Entries, Entry{Ref: r.Ref, Kind: r.Kind, Content: r.Content})
 		out.ContentBytes += n
 	}
+	parted.add(&out, later, p.ContentBudget)
+	out.Entries = append(parted.entries(&out), out.Entries...)
 	return out, nil
 }
 

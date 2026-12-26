@@ -199,3 +199,37 @@ func TestSignedButNotAcceptable(t *testing.T) {
 		})
 	}
 }
+
+type busyGuard struct{ check, consume int64 }
+
+func (g *busyGuard) Check(_, _ string, _ int64, clock func() int64) error {
+	time.Sleep(60 * time.Millisecond)
+	g.check = clock()
+	return nil
+}
+func (g *busyGuard) Consume(_, _ string, _ int64, clock func() int64) error {
+	time.Sleep(60 * time.Millisecond)
+	g.consume = clock()
+	return nil
+}
+
+// A guard that is busy gets the time when it is ready, not the time from before.
+func TestGuardGetsTheTimeAfterTheWork(t *testing.T) {
+	s := fixture(t)
+	_, c, r := s.envelopes(t)
+	g := &busyGuard{}
+	v, e := NewWithReplay(s.cfg, g)
+	if e != nil {
+		t.Fatal(e)
+	}
+	almost := time.Unix(1000, 0).Add(-50 * time.Millisecond)
+	if _, e = v.Plan(c, r, almost); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = v.Compile(c, r, s.snapshots, almost); e != nil {
+		t.Fatal(e)
+	}
+	if g.check < 1000 || g.consume < 1000 {
+		t.Fatalf("%+v", *g)
+	}
+}

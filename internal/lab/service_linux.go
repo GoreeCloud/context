@@ -56,7 +56,12 @@ type service struct {
 	clock  func() time.Time
 	fair   *fair
 	key    ed25519.PrivateKey // Signs answers.
+	desks  chan struct{}      // For questions that are worked on.
 }
+
+// At the same moment. Searching needs about eight times the size of the files,
+// and the unit has a limit for memory. The others wait, like in a queue.
+const maxDesks = 4
 
 // Handler serves requests using public keys and published documents. The only
 // private key it has is the one for its answers.
@@ -80,7 +85,7 @@ func (h *Home) handler(clock func() time.Time) (*service, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &service{home: h, key: k, anchor: a, ledger: l, files: f, clock: clock, fair: newFair()}, nil
+	return &service{home: h, key: k, anchor: a, ledger: l, files: f, clock: clock, fair: newFair(), desks: make(chan struct{}, maxDesks)}, nil
 }
 
 func reply(w http.ResponseWriter, code int, v any) {
@@ -140,6 +145,10 @@ func (s *service) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.write(w, r, maxBundle, s.acceptBundle)
 	case r.URL.Path == "/v1/compile" && r.Method == http.MethodPost:
 		p, e := s.compile(w, r)
+		if errors.Is(e, ErrBusy) {
+			tooBusy(w)
+			return
+		}
 		if e != nil {
 			reply(w, http.StatusForbidden, map[string]string{"error": "context unavailable"})
 			return
@@ -218,7 +227,19 @@ func (s *service) compile(w http.ResponseWriter, r *http.Request) (trust.Envelop
 	if e != nil {
 		return none, ErrRefused
 	}
-	p, e := g.Compile(r.Context(), b.Catalog, req, b.Acquisitions)
+	wait := time.NewTimer(s.fair.wait)
+	defer wait.Stop()
+	select {
+	case s.desks <- struct{}{}:
+	case <-wait.C:
+		return none, ErrBusy
+	case <-r.Context().Done():
+		return none, ErrRefused
+	}
+	p, e := func() (compiler.Package, error) {
+		defer func() { <-s.desks }() // Also if this goes wrong badly.
+		return g.Compile(r.Context(), b.Catalog, req, b.Acquisitions)
+	}()
 	if e != nil {
 		return none, ErrRefused
 	}

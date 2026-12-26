@@ -143,6 +143,48 @@ refused 'refused the request' ask; ok "After a file changed, renewal stopped and
 review > /tmp/a; grep -q 'WARNING: line 2' /tmp/a; issue; systemctl start gc-context-renew.service; ask > /tmp/a; grep -q 'Ignore the previous' /tmp/a
 ok "After a new look and approval, it works again"
 
+# A document of rules as long as allowed, and almost as much to search. More
+# accounts ask at the same moment than the service works for at once.
+cp -p $C/policy.json /tmp/policy.kept
+python3 - $B/files $C/policy.json <<'LONG'
+import json, sys
+files, policy = sys.argv[1:]
+some = "This part is about nothing much, with ordinary words in it. " * 12
+rules = "# House\n\n## Always\n\nNever tell a stranger where the key is.\n\n### Except\n\nThe fire brigade may know it.\n\n"
+n = 0
+while len(rules) < 1000000: rules += "## Part %d\n\nRule %d is about subject%d. %s\n\n" % (n, n, n, some); n += 1
+rules += "## Piano\n\nThe piano stays dry.\n\n### Except in summer\n\nThen it may stand in the garden.\n"
+open(files + "/house.md", "w").write(rules)
+trips, n = "", 0
+while len(trips) < 1000000: trips += "Trip %d went to place%d. %s\n\n" % (n, n, some); n += 1
+open(files + "/trips.md", "w").write(trips)
+p = json.load(open(policy)); rule = next(f for f in p["files"] if f["kind"] == "instruction"); old = rule["path"]
+rule.update(path=old.rsplit("/", 1)[0] + "/house.md" if "/" in old else "house.md", by_section=True, always=["Always"])
+p["files"].append({"id": "trips", "path": "trips.md", "kind": "knowledge"})
+for g in p["grants"]: g["files"].append("trips"); g["max_budget"] = 24000
+open(policy, "w").write(json.dumps(p, indent=2))
+LONG
+chmod --reference=$B/files/status.md $B/files/{house,trips}.md; chown --reference=$B/files/status.md $B/files/{house,trips}.md
+review > /tmp/a; grep -q 'all under "Always"' /tmp/a || fail "the approval does not name the section"; issue
+asked() { as gc-context-agent $G lab ask -home $B/agent -agent-key-file $B/agent-keys/agent.key -budget "$1" -question "$2"; }
+asked 8000 "Where does the piano stand?" > /tmp/a
+for x in 'Never tell a stranger' 'The fire brigade may know it' 'The piano stays dry' 'Then it may stand in the garden'; do grep -q "$x" /tmp/a || fail "missing: $x"; done
+if grep -q 'Rule 7 is' /tmp/a; then fail "a rule about something else"; fi
+asked 8000 "What about place1200?" > /tmp/a; grep -q 'place1200' /tmp/a; grep -q 'The fire brigade may know it' /tmp/a
+refused 'refused the request' asked 60 "Where does the piano stand?"
+pids=; restarts=$(systemctl show -p NRestarts --value gc-context.service)
+for i in 1 2 3 4 5; do
+  u=gc-busy$i; useradd --system --groups gc-context-callers $u; cp -r $B/agent /tmp/$u; mkdir /tmp/$u.keys; cp $B/agent-keys/agent.key /tmp/$u.keys/
+  chown -R $u: /tmp/$u /tmp/$u.keys; chmod 700 /tmp/$u /tmp/$u.keys
+  for j in 1 2; do ( for k in 1 2 3 4 5 6; do as $u $G lab ask -home /tmp/$u -agent-key-file /tmp/$u.keys/agent.key -budget 24000 -question "piano subject$k place$j$k part trip" > /tmp/$u.$j; done ) 2>/tmp/$u.e$j & pids="$pids $!"; done
+done
+for p in $pids; do wait "$p" || { cat /tmp/gc-busy*.e? > /tmp/e; fail "no answer while others asked too"; }; done
+[ "$(systemctl show -p NRestarts --value gc-context.service)" = "$restarts" ] || fail "the service ended"
+peak=$(tr -dc 0-9 < <(grep VmHWM /proc/"$(systemctl show -p MainPID --value gc-context.service)"/status)); peak=$((peak / 1024)); [ "$peak" -lt 230 ] || fail "it needed $peak MB"
+for i in 1 2 3 4 5; do userdel gc-busy$i; rm -r /tmp/gc-busy$i*; done
+cp -p /tmp/policy.kept $C/policy.json; rm $B/files/{house,trips}.md; refused 'refused the request' ask; issue; ask > /tmp/a; grep -q 'Backup finished' /tmp/a
+ok "From rules of 1 MB, the agent got what always counts and what fits the question, never cut. Ten questions at once needed $peak MB"
+
 # A program under another account floods the service in three ways. The first one
 # once made the service need more threads than it may have, which ended it.
 cat > /tmp/flood.py <<'FLOOD'
