@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.24 | Edition: 0.1.0 planning | Last edited: 2026-12-25T22:46:24+00:00
+Document revision: rev.25 | Edition: 0.1.0 planning | Last edited: 2026-12-26T03:13:22+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -54,3 +54,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-25: with a question, the file that fits best comes whole if it is at most 1,000 bytes and there is still room, so that a question for two things does not get half an answer. No release.
 
 2026-12-25: added `gc-context setup`, `status`, `approve`, `ask` and `help`, so that nobody has to type the long lab commands. `lab review` can print what differs in short (`-json`). The time of the last backup is noted in the setup record. No release.
+
+2026-12-25: found by cutting the power of a virtual machine at random moments. `lab remove` now also takes away the group of an account that was only half deleted; before, that group stayed and was in the way of the next setup. Setup and removal are on the drive before they are reported as done; before, a small record could come back after a removal. No release.
