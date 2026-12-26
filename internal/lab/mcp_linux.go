@@ -146,6 +146,12 @@ func (h *Home) mcpServer(budget int, sign requestSigner) *mcp.Server {
 			if errors.Is(e, ErrRefused) {
 				return mcp.Result{Text: "Context refused the request. No context is available.", IsError: true}
 			}
+			if errors.Is(e, ErrAway) {
+				return mcp.Result{Text: "Context cannot check the owner's files at the place they come from right now. Its copies could be out of date, so it gave none of them. Do not guess what they say. Tell the user that this may work again in a few minutes.", IsError: true}
+			}
+			if errors.Is(e, ErrShut) {
+				return mcp.Result{Text: "Context cannot read one of the owner's approved files any more at the place they come from, so it gave none of them. Do not guess what they say. Tell the user that the owner has to look at it.", IsError: true}
+			}
 			if errors.Is(e, ErrUnproven) {
 				return mcp.Result{Text: "What came back was not signed by this Context for this question, so it was thrown away. No context is available. Tell the user, because someone may be tampering with it.", IsError: true}
 			}

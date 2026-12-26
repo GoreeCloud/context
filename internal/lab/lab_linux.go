@@ -97,6 +97,21 @@ type bundle struct {
 	Acquisitions []trust.Envelope `json:"acquisitions"`
 }
 
+// until is when the first of the source lists ends.
+func (b bundle) until() int64 {
+	var end int64
+	for i, x := range b.Acquisitions {
+		var p trust.AcquisitionPayload
+		if strictjson.Decode(x.Payload, &p) != nil {
+			return 0
+		}
+		if i == 0 || p.Manifest.ExpiresAt < end {
+			end = p.Manifest.ExpiresAt
+		}
+	}
+	return end
+}
+
 type Home struct {
 	dir string
 	cfg Config
@@ -366,7 +381,10 @@ func LoadPolicy(path string) (Policy, error) {
 		return p, errors.New("the policy file cannot be read")
 	}
 	raw, e := os.ReadFile(path)
-	if e != nil || strictjson.Decode(raw, &p) != nil {
+	if e != nil {
+		return p, errors.New("the policy file cannot be read")
+	}
+	if strictjson.Decode(raw, &p) != nil {
 		return Policy{}, errors.New("the policy file is not valid")
 	}
 	return p, nil
@@ -477,6 +495,10 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 		}
 		cat.Grants = append(cat.Grants, x)
 	}
+	until, e := h.current(p, is.files, now, n+ManifestLife)
+	if e != nil {
+		return none, e
+	}
 	private := map[keystore.Role]ed25519.PrivateKey{}
 	for _, r := range []keystore.Role{keystore.Authority, keystore.Catalog, keystore.Acquisition} {
 		if private[r], e = h.signer(s, set, r); e != nil {
@@ -514,7 +536,7 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 	if e != nil {
 		return none, errors.New("the catalog pointer cannot be signed")
 	}
-	if raw, e = json.Marshal(trust.AcquisitionPayload{Audience: audience, CatalogDigest: digest, Manifest: source.Manifest{Source: sourceID, Workspace: h.cfg.Workspace, Project: h.cfg.Project, IssuedAt: n, ExpiresAt: n + ManifestLife, Bindings: binds}}); e != nil {
+	if raw, e = json.Marshal(trust.AcquisitionPayload{Audience: audience, CatalogDigest: digest, Manifest: source.Manifest{Source: sourceID, Workspace: h.cfg.Workspace, Project: h.cfg.Project, IssuedAt: n, ExpiresAt: until, Bindings: binds}}); e != nil {
 		return none, errors.New("the source list cannot be encoded")
 	}
 	acq, e := trust.SignAcquisition(private[keystore.Acquisition], raw)
@@ -532,7 +554,7 @@ func (h *Home) issue(ctx context.Context, keys string, p Policy, now time.Time, 
 	if e = h.publish(ctx, bundle{Catalog: catalog, Head: head, Acquisitions: []trust.Envelope{acq}}, now); e != nil {
 		return none, e
 	}
-	return Issued{Files: len(p.Files), Grants: len(p.Grants), Sequence: seq, Catalog: digest[:16], ServeUntil: time.Unix(n+ManifestLife, 0).UTC().Format(time.RFC3339), approved: is}, nil
+	return Issued{Files: len(p.Files), Grants: len(p.Grants), Sequence: seq, Catalog: digest[:16], ServeUntil: time.Unix(until, 0).UTC().Format(time.RFC3339), approved: is}, nil
 }
 
 // Rotate adds a new key for a role while the old one keeps working. For the
@@ -698,7 +720,7 @@ func (h *Home) Status(now time.Time) (Status, error) {
 		s.Keys[string(x.Role)]++
 	}
 	if b, d, e := h.published(); e == nil {
-		until := d.IssuedAt + ManifestLife
+		until := b.until()
 		s.Sequence, s.ServeUntil = d.Sequence, time.Unix(until, 0).UTC().Format(time.RFC3339)
 		s.Servable = now.Unix() < until && a.Check(b.Head, h.scope(), now) == nil
 	}

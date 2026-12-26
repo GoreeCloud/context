@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.26 | Edition: 0.1.0 planning | Last edited: 2026-12-26T09:11:25+00:00
+Document revision: rev.27 | Edition: 0.1.0 planning | Last edited: 2026-12-26T10:19:27+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -58,3 +58,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-25: found by cutting the power of a virtual machine at random moments. `lab remove` now also takes away the group of an account that was only half deleted; before, that group stayed and was in the way of the next setup. Setup and removal are on the drive before they are reported as done; before, a small record could come back after a removal. No release.
 
 2026-12-26: the reader for OpenCloud also reads from GoreeCloud Drive. It can sign in with an account for programs at an identity provider, and it can open a whole space. Not used by the service yet. No release.
+
+2026-12-26: the lab can read approved files from GoreeCloud Drive: `lab connect` and `lab disconnect`. A separate job fetches them, only it may use the network, and nothing is served for more than five minutes after the last look into Drive. No release.

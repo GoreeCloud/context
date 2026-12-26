@@ -3,6 +3,7 @@ package opencloud
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -124,12 +125,12 @@ func TestRefusedTokenIsReplacedOnce(t *testing.T) {
 		t.Fatalf("not replaced: %v, %d sign-ins, %v", e, p.count(), s.requests)
 	}
 	accepted = "none"
-	if e := read(b); e != ErrUnavailable || p.count() != 3 || len(s.requests) != 5 {
+	if e := read(b); !errors.Is(e, ErrUnavailable) || p.count() != 3 || len(s.requests) != 5 {
 		t.Fatalf("access that ended: %v, %d sign-ins, %d requests", e, p.count(), len(s.requests))
 	}
 	// A token that was new already is not replaced.
 	_, b = signedIn(t, p, func(string) bool { return false })
-	if e := read(b); e != ErrUnavailable || p.count() != 4 {
+	if e := read(b); !errors.Is(e, ErrUnavailable) || p.count() != 4 {
 		t.Fatalf("new token: %v, %d sign-ins", e, p.count())
 	}
 }
@@ -150,7 +151,7 @@ func TestRefusalWhileOthersSignIn(t *testing.T) {
 		t.Fatal(e)
 	}
 	ends = true
-	if e := read(b); e != ErrUnavailable || len(s.requests) != 3 {
+	if e := read(b); !errors.Is(e, ErrUnavailable) || len(s.requests) != 3 {
 		t.Fatalf("%v, %d requests", e, len(s.requests))
 	}
 }
@@ -171,7 +172,7 @@ func TestOnlyUnauthorizedAsksAgain(t *testing.T) {
 	}
 	for i, c := range []int{403, 404, 429, 500, 503} {
 		code = c
-		if e := read(b); e != ErrUnavailable || p.count() != 1 || len(s.requests) != i+2 {
+		if e := read(b); !errors.Is(e, ErrUnavailable) || p.count() != 1 || len(s.requests) != i+2 {
 			t.Fatalf("%d: %v, %d sign-ins, %d requests", c, e, p.count(), len(s.requests))
 		}
 	}
@@ -216,7 +217,7 @@ func TestHostileSignInAnswers(t *testing.T) {
 			p := startProvider(t)
 			p.answer = answer
 			s, b := signedIn(t, p, func(string) bool { return true })
-			if e := read(b); e != ErrUnavailable || len(s.requests) != 0 {
+			if e := read(b); !errors.Is(e, ErrUnavailable) || len(s.requests) != 0 {
 				t.Fatalf("%v, %d requests to the file server", e, len(s.requests))
 			}
 			p.mu.Lock()
@@ -262,7 +263,7 @@ func TestManyReadersSignInOnce(t *testing.T) {
 	<-b.tokens.turn
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
-	if _, _, e := b.tokens.get(ctx, ""); e != ErrUnavailable {
+	if _, _, e := b.tokens.get(ctx, ""); !errors.Is(e, ErrUnavailable) {
 		t.Fatal(e)
 	}
 	b.tokens.turn <- struct{}{}
@@ -277,7 +278,7 @@ func TestSignInUntrustedCertificate(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e := read(b); e != ErrUnavailable || p.count() != 0 || len(s.requests) != 0 {
+	if e := read(b); !errors.Is(e, ErrUnavailable) || p.count() != 0 || len(s.requests) != 0 {
 		t.Fatalf("%v, %d sign-ins, %v", e, p.count(), s.requests)
 	}
 	if b.tokens.client.Transport.(*http.Transport).Proxy != nil {
@@ -332,5 +333,16 @@ func TestWholeSpace(t *testing.T) {
 	}
 	if e := read(b); e != nil || s.requests[0] != "GET /dav/spaces/"+space+"/a.md" {
 		t.Fatalf("%v %v", e, s.requests)
+	}
+}
+
+func TestRefusedSignInIsSaid(t *testing.T) {
+	for code, want := range map[int]bool{400: true, 401: true, 403: true, 404: false, 429: false, 500: false, 503: false} {
+		p := startProvider(t)
+		p.answer = func(w http.ResponseWriter, _ string) { w.WriteHeader(code) }
+		_, b := signedIn(t, p, func(string) bool { return true })
+		if e := read(b); errors.Is(e, ErrSignIn) != want || !errors.Is(e, ErrUnavailable) {
+			t.Errorf("%d: %v", code, e)
+		}
 	}
 }

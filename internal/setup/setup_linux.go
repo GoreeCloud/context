@@ -229,13 +229,17 @@ func running(uids []int) string {
 	return ""
 }
 
-func unitFiles() map[string]string {
-	confine := func(writable string, hidden ...string) string {
-		// The dash allows a folder to be missing, such as one moved to a USB drive.
-		for i := range hidden {
-			hidden[i] = "-" + hidden[i]
-		}
-		return `UMask=0077
+// confine takes everything away that a job does not need.
+func confine(network bool, writable string, hidden ...string) string {
+	// The dash allows a folder to be missing, such as one moved to a USB drive.
+	for i := range hidden {
+		hidden[i] = "-" + hidden[i]
+	}
+	reach := "PrivateNetwork=yes\nRestrictAddressFamilies=AF_UNIX\n"
+	if network {
+		reach = "RestrictAddressFamilies=AF_INET AF_INET6\n"
+	}
+	return `UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 AmbientCapabilities=
@@ -245,9 +249,7 @@ ReadWritePaths=` + writable + `
 InaccessiblePaths=` + strings.Join(hidden, " ") + `
 PrivateTmp=yes
 PrivateDevices=yes
-PrivateNetwork=yes
-RestrictAddressFamilies=AF_UNIX
-ProtectProc=invisible
+` + reach + `ProtectProc=invisible
 ProcSubset=pid
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
@@ -267,7 +269,9 @@ SystemCallErrorNumber=EPERM
 MemoryMax=256M
 TasksMax=128
 `
-	}
+}
+
+func unitFiles() map[string]string {
 	const about = "Documentation=https://github.com/GoreeCloud/context\n"
 	return map[string]string{
 		mainUnit: `[Unit]
@@ -284,7 +288,7 @@ Environment=GOMAXPROCS=4
 ExecStart=` + program + ` lab serve -home ` + base + `/service
 Restart=on-failure
 RestartSec=5
-` + confine(base+"/service", base+"/root", keysOf("root"), base+"/issuer", keysOf("issuer"), base+"/agent", keysOf("agent"), conf) + `
+` + confine(false, base+"/service", base+"/root", keysOf("root"), base+"/issuer", keysOf("issuer"), base+"/agent", keysOf("agent"), conf) + `
 [Install]
 WantedBy=multi-user.target
 `,
@@ -301,7 +305,7 @@ User=gc-context-issuer
 SupplementaryGroups=` + readers + ` ` + callers + `
 ExecStart=` + program + ` lab renew -home ` + base + `/issuer -keys ` + base + `/issuer-keys -policy ` + policy + `
 TimeoutStartSec=60
-` + confine(base+"/issuer", base+"/root", keysOf("root"), base+"/service", base+"/agent", keysOf("agent")),
+` + confine(false, base+"/issuer", base+"/root", keysOf("root"), base+"/service", base+"/agent", keysOf("agent")),
 		timer: `[Unit]
 Description=Renew the last GoreeCloud Context approval every two minutes
 ` + about + `
@@ -681,6 +685,9 @@ func (m *Machine) load() error {
 }
 
 func ours(x made) bool {
+	if remotely(x) {
+		return true
+	}
 	switch x.Kind {
 	case "group":
 		return x.Name == readers || x.Name == callers
@@ -716,6 +723,9 @@ func (m *Machine) yours() []string {
 			p := strings.TrimPrefix(x, m.root)
 			if e == nil || e.IsDir() {
 				return nil
+			}
+			if strings.HasPrefix(p, driveFiles+"/") && m.log.connected() {
+				return nil // Copies. The files are in Drive.
 			}
 			if raw, err := os.ReadFile(x); err == nil && e.Type().IsRegular() {
 				if sums[p] == sum(raw) || m.brought[p] == sum(raw) {
@@ -784,38 +794,13 @@ func (m *Machine) Remove(ctx context.Context, all bool) ([]string, error) {
 // can be repeated after a failure.
 func (m *Machine) undo(ctx context.Context, all bool) ([]string, error) {
 	var bad []error
-	// Units first, and only those that exist: nothing may hold the accounts.
-	var there []string
-	for _, x := range m.log.Made {
-		if strings.HasPrefix(x.Name, units+"/") && m.exists(x.Name) {
-			there = append(there, filepath.Base(x.Name))
-		}
+	// Units first: nothing may hold the accounts.
+	there, e := m.halt(ctx, m.log.Made)
+	if e != nil {
+		return nil, e
 	}
-	if len(there) > 0 {
-		slices.Reverse(there)
-		if e := m.run(ctx, "systemctl", append([]string{"disable", "--now"}, there...)...); e != nil {
-			return nil, e
-		}
-		// A one-time job is not stopped by disabling its timer.
-		if e := m.run(ctx, "systemctl", append([]string{"stop"}, there...)...); e != nil {
-			return nil, e
-		}
-	}
-	var ids []int
-	for _, x := range m.log.Made {
-		if x.Kind != "user" {
-			continue
-		}
-		id, ok := m.id("user", x.Name)
-		if ok && x.ID != 0 && id != x.ID {
-			return nil, fmt.Errorf("the account %s is not the one that setup made; nothing more was changed", x.Name)
-		}
-		if ok {
-			ids = append(ids, id)
-		}
-	}
-	if who := m.busy(ids); len(ids) > 0 && who != "" {
-		return nil, fmt.Errorf("%s still runs under a Context account; stop it and run remove again", who)
+	if e = m.idle(m.log.Made); e != nil {
+		return nil, e
 	}
 	var kept []string
 	if !all {
@@ -837,27 +822,9 @@ func (m *Machine) undo(ctx context.Context, all bool) ([]string, error) {
 		if x.Name == base || keep(x.Name) {
 			continue
 		}
-		var e error
-		switch x.Kind {
-		case "folder":
-			e = os.RemoveAll(m.at(x.Name))
-		case "file":
-			e = errors.Join(m.drop(x.Name), m.drop(draft(x.Name)))
-		case "user", "group":
-			if _, ok := m.id(x.Kind, x.Name); ok {
-				tool := map[string]string{"user": "userdel", "group": "groupdel"}[x.Kind]
-				e = m.run(ctx, tool, x.Name)
-			}
-			// An account comes with a group of the same name. The tools change one
-			// file after the other, so a power cut can leave the group alone. Setup
-			// had made sure that no such group was there before.
-			if _, ok := m.id("group", x.Name); ok && x.Kind == "user" && e == nil {
-				e = m.run(ctx, "groupdel", x.Name)
-			}
-		}
-		bad = append(bad, e)
+		bad = append(bad, m.erase(ctx, x))
 	}
-	if len(there) > 0 {
+	if there {
 		bad = append(bad, m.run(ctx, "systemctl", "daemon-reload"))
 	}
 	if e := errors.Join(bad...); e != nil {
@@ -873,4 +840,68 @@ func (m *Machine) undo(ctx context.Context, all bool) ([]string, error) {
 		return kept, fmt.Errorf("%s holds files that setup did not make, so it was left in place", base)
 	}
 	return kept, nil
+}
+
+// halt stops the units among these things. It reports whether there were any.
+func (m *Machine) halt(ctx context.Context, all []made) (bool, error) {
+	var there []string
+	for _, x := range all {
+		if strings.HasPrefix(x.Name, units+"/") && m.exists(x.Name) {
+			there = append(there, filepath.Base(x.Name))
+		}
+	}
+	if len(there) == 0 {
+		return false, nil
+	}
+	slices.Reverse(there)
+	if e := m.run(ctx, "systemctl", append([]string{"disable", "--now"}, there...)...); e != nil {
+		return true, e
+	}
+	// A one-time job is not stopped by disabling its timer.
+	return true, m.run(ctx, "systemctl", append([]string{"stop"}, there...)...)
+}
+
+// idle makes sure that the accounts among these things are the ones that were
+// made here, and that nothing runs under them.
+func (m *Machine) idle(all []made) error {
+	var ids []int
+	for _, x := range all {
+		if x.Kind != "user" {
+			continue
+		}
+		id, ok := m.id("user", x.Name)
+		if ok && x.ID != 0 && id != x.ID {
+			return fmt.Errorf("the account %s is not the one that setup made; nothing more was changed", x.Name)
+		}
+		if ok {
+			ids = append(ids, id)
+		}
+	}
+	if who := m.busy(ids); len(ids) > 0 && who != "" {
+		return fmt.Errorf("%s still runs under a Context account; stop it and run this again", who)
+	}
+	return nil
+}
+
+// erase takes one thing away that setup made.
+func (m *Machine) erase(ctx context.Context, x made) error {
+	var e error
+	switch x.Kind {
+	case "folder":
+		e = os.RemoveAll(m.at(x.Name))
+	case "file":
+		e = errors.Join(m.drop(x.Name), m.drop(draft(x.Name)))
+	case "user", "group":
+		if _, ok := m.id(x.Kind, x.Name); ok {
+			tool := map[string]string{"user": "userdel", "group": "groupdel"}[x.Kind]
+			e = m.run(ctx, tool, x.Name)
+		}
+		// An account comes with a group of the same name. The tools change one
+		// file after the other, so a power cut can leave the group alone. Setup
+		// had made sure that no such group was there before.
+		if _, ok := m.id("group", x.Name); ok && x.Kind == "user" && e == nil {
+			e = m.run(ctx, "groupdel", x.Name)
+		}
+	}
+	return e
 }

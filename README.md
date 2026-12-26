@@ -12,7 +12,7 @@ See [roadmap](docs/ROADMAP.md), [planned features](docs/PLANNED%20FEATURES.md), 
 
 License: [Apache-2.0](LICENSE). Third-party components will require separate provenance and compatibility checks.
 
-Document revision: rev.9 | Edition: 0.1.0 planning | Last edited: 2026-12-23T09:56:49+00:00
+Document revision: rev.10 | Edition: 0.1.0 planning | Last edited: 2026-12-26T10:19:27+00:00
 
 Development fixture: run `go run ./cmd/gc-context compile-fixture < examples/compile-fixture.json` with Go 1.24+. Trusted synthetic input only; no live integrations. See [foundation](docs/FOUNDATION.md).
 
@@ -20,7 +20,7 @@ Resolved fixture: `go run ./cmd/gc-context compile-resolved-fixture < examples/r
 
 Library packages under `internal/` add signed authorization, encrypted snapshots, bounded source reads and instruction-authority resolution. They are development components, not a production service. See [foundation](docs/FOUNDATION.md).
 
-A read-only OpenCloud backend exists as a library. It has no default server. It has passed a read-only test against one live OpenCloud 9.1.1 server with synthetic files.
+A read-only OpenCloud backend exists as a library. It has no default server. It has passed a read-only test against one live OpenCloud 9.1.1 server with synthetic files. In the lab it also reads approved files from GoreeCloud Drive; see the [lab guide](docs/LAB.md).
 
 To try the whole flow on one Linux machine with made-up files, run `go run ./cmd/gc-context lab demo`. See the [lab guide](docs/LAB.md).
 

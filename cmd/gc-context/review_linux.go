@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 	"syscall"
+	"unsafe"
 
 	"github.com/GoreeCloud/context/internal/lab"
 )
@@ -95,4 +96,33 @@ func askLine(ctx context.Context, in io.Reader, notes io.Writer, no error, scrip
 		}
 		return strings.TrimSuffix(s, "\n"), nil
 	}
+}
+
+// askSecret reads one line that must not appear anywhere. On a terminal, what is
+// typed is not shown. A script gives it as the input.
+func askSecret(ctx context.Context, in io.Reader, notes io.Writer, person bool) (string, error) {
+	const get, set, echo = 0x5401, 0x5402, 0x8 // TCGETS, TCSETS, ECHO
+	f, ok := in.(*os.File)
+	if !person || !ok {
+		s, e := bufio.NewReader(io.LimitReader(in, 4096)).ReadString('\n')
+		if e != nil && !errors.Is(e, io.EOF) {
+			return "", errNotChanged
+		}
+		return strings.TrimRight(s, "\r\n"), nil
+	}
+	var was syscall.Termios
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), get, uintptr(unsafe.Pointer(&was))); e != 0 {
+		return "", fmt.Errorf("%w: the terminal cannot hide what you type", errNotChanged)
+	}
+	quiet := was
+	quiet.Lflag &^= echo
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), set, uintptr(unsafe.Pointer(&quiet))); e != 0 {
+		return "", fmt.Errorf("%w: the terminal cannot hide what you type", errNotChanged)
+	}
+	defer func() {
+		_, _, _ = syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), set, uintptr(unsafe.Pointer(&was)))
+		_, _ = io.WriteString(notes, "\n")
+	}()
+	s, e := askLine(ctx, in, notes, errNotChanged, "a script can use -yes", "\nSecret of the account (it is not shown while you type or paste): ")
+	return strings.TrimRight(s, "\r"), e
 }

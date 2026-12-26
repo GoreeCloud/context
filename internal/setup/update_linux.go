@@ -39,9 +39,10 @@ const (
 // change is in the setup record from the moment the earlier version is safely
 // copied until the update has worked or was taken back.
 type change struct {
-	Running   bool `json:"running"`   // The service ran before.
-	Scheduled bool `json:"scheduled"` // The schedule for renewals ran before.
-	Renewing  bool `json:"renewing"`  // The last approval could be renewed before.
+	Running   bool `json:"running"`            // The service ran before.
+	Scheduled bool `json:"scheduled"`          // The schedule for renewals ran before.
+	Renewing  bool `json:"renewing"`           // The last approval could be renewed before.
+	Fetching  bool `json:"fetching,omitempty"` // The schedule for files from Drive ran before.
 }
 
 func sum(raw []byte) string {
@@ -52,7 +53,7 @@ func sum(raw []byte) string {
 func copyOf(p string) string { return previous + "/" + filepath.Base(p) }
 
 // needed is everything this version relies on, apart from the starter files.
-func needed() []made {
+func (m *Machine) needed() []made {
 	out := []made{{Kind: "folder", Name: base}, {Kind: "group", Name: readers}, {Kind: "group", Name: callers}, {Kind: "file", Name: program}, {Kind: "folder", Name: files}, {Kind: "folder", Name: conf}}
 	for _, a := range accounts {
 		out = append(out, made{Kind: "user", Name: a.name}, made{Kind: "folder", Name: base + "/" + a.folder})
@@ -62,6 +63,10 @@ func needed() []made {
 	}
 	for name := range unitFiles() {
 		out = append(out, made{Kind: "file", Name: units + "/" + name})
+	}
+	if m.log.connected() {
+		out = append(out, made{Kind: "user", Name: fetcher}, made{Kind: "folder", Name: driveHome}, made{Kind: "folder", Name: driveDesk}, made{Kind: "folder", Name: driveFiles},
+			made{Kind: "file", Name: driveConf}, made{Kind: "file", Name: driveSecret}, made{Kind: "file", Name: units + "/" + driveUnit}, made{Kind: "file", Name: units + "/" + driveTimer})
 	}
 	return out
 }
@@ -76,10 +81,13 @@ func (m *Machine) recorded(kind, name string) *made {
 }
 
 // replaced lists the files that an update replaces, the program first.
-func replaced() []string {
+func (m *Machine) replaced() []string {
 	var out []string
 	for name := range unitFiles() {
 		out = append(out, units+"/"+name)
+	}
+	if m.log.connected() {
+		out = append(out, units+"/"+driveUnit, units+"/"+driveTimer)
 	}
 	sort.Strings(out)
 	return append([]string{program}, out...)
@@ -116,7 +124,7 @@ func (m *Machine) read(p string) ([]byte, error) {
 // both returns the installed files and the ones of this version. It fails if
 // this setup is not one that this version can take over.
 func (m *Machine) both() (old, next map[string][]byte, err error) {
-	for _, x := range needed() {
+	for _, x := range m.needed() {
 		r := m.recorded(x.Kind, x.Name)
 		if r == nil {
 			return nil, nil, fmt.Errorf("this version needs the %s %s, which the setup here did not make. The setup was interrupted or is too old; nothing was changed", x.Kind, x.Name)
@@ -128,11 +136,11 @@ func (m *Machine) both() (old, next map[string][]byte, err error) {
 		}
 	}
 	old, next = map[string][]byte{}, map[string][]byte{}
-	for _, p := range replaced() {
+	for _, p := range m.replaced() {
 		if old[p], err = m.read(p); err != nil {
 			return nil, nil, fmt.Errorf("%w; nothing was changed", err)
 		}
-		next[p] = []byte(unitFiles()[filepath.Base(p)])
+		next[p] = []byte(unitText(filepath.Base(p)))
 	}
 	src, e := m.self()
 	if e == nil {
@@ -142,7 +150,7 @@ func (m *Machine) both() (old, next map[string][]byte, err error) {
 	if e != nil {
 		return nil, nil, fmt.Errorf("this program cannot read itself; nothing was changed: %w", e)
 	}
-	if m.log.Update == nil && !slices.ContainsFunc(replaced(), func(p string) bool { return !bytes.Equal(old[p], next[p]) }) {
+	if m.log.Update == nil && !slices.ContainsFunc(m.replaced(), func(p string) bool { return !bytes.Equal(old[p], next[p]) }) {
 		return nil, nil, errors.New("this version is already installed; nothing was changed. To update, run the new program file with \"lab update\"")
 	}
 	return old, next, nil
@@ -201,7 +209,7 @@ func (m *Machine) PlanUpdate() (string, error) {
 	is, now := about(next[program])
 	fmt.Fprintf(&b, "This replaces the installed Context program and restarts the service.\n\n  Installed: %s\n  New:       %s\n\n", was, is)
 	b.WriteString(older(before, now))
-	for _, p := range replaced()[1:] {
+	for _, p := range m.replaced()[1:] {
 		if !bytes.Equal(old[p], next[p]) {
 			fmt.Fprintf(&b, "Service file replaced: %s\n", p)
 		}
@@ -248,7 +256,7 @@ func (m *Machine) Update(ctx context.Context) (string, error) {
 	was := *m.log.Update
 	if e = m.swap(ctx, next, was); e == nil {
 		m.log.Update = nil
-		for _, p := range replaced() {
+		for _, p := range m.replaced() {
 			m.recorded("file", p).Sum = sum(next[p])
 		}
 		e = m.save()
@@ -292,6 +300,7 @@ func (m *Machine) report(what string, was change) string {
 func (m *Machine) now(ctx context.Context) change {
 	// A service that answers runs, whatever the service manager says.
 	c := change{Running: m.active(ctx, mainUnit) || m.ping() == nil, Scheduled: m.active(ctx, timer)}
+	c.Fetching = m.log.connected() && m.active(ctx, driveTimer)
 	c.Renewing = c.Running && m.exists(base+"/issuer/approved.json") && m.run(ctx, "systemctl", "start", renewal) == nil
 	return c
 }
@@ -305,7 +314,7 @@ func (m *Machine) keep(ctx context.Context, old map[string][]byte) error {
 		return e
 	}
 	e = os.Mkdir(m.at(previous), 0700)
-	for _, p := range replaced() {
+	for _, p := range m.replaced() {
 		if e == nil {
 			e = m.put(copyOf(p), old[p], 0600)
 		}
@@ -359,12 +368,15 @@ func (m *Machine) swap(ctx context.Context, next map[string][]byte, was change) 
 	if was.Scheduled && !m.active(ctx, timer) {
 		return errors.New("the schedule for renewals stopped again")
 	}
+	if was.Fetching && !m.active(ctx, driveTimer) {
+		return errors.New("the schedule for files from GoreeCloud Drive stopped again")
+	}
 	return ctx.Err()
 }
 
 // start writes the files of one version and starts it, if it ran before.
 func (m *Machine) start(ctx context.Context, all map[string][]byte, was change) error {
-	for _, p := range replaced() {
+	for _, p := range m.replaced() {
 		if e := errors.Join(ctx.Err(), m.put(p, all[p], mode(p))); e != nil {
 			return e
 		}
@@ -376,6 +388,9 @@ func (m *Machine) start(ctx context.Context, all map[string][]byte, was change) 
 	// also fails when there is nothing to reset, so its answer does not matter.
 	for _, u := range []string{mainUnit, renewal, timer} {
 		_ = m.run(ctx, "systemctl", "reset-failed", u)
+	}
+	if m.log.connected() {
+		_ = m.run(ctx, "systemctl", "reset-failed", driveUnit)
 	}
 	if was.Running {
 		if e := m.run(ctx, "systemctl", "restart", mainUnit); e != nil {
@@ -390,6 +405,11 @@ func (m *Machine) start(ctx context.Context, all map[string][]byte, was change) 
 			return fmt.Errorf("the schedule for renewals did not start: %w", e)
 		}
 	}
+	if was.Fetching {
+		if e := m.run(ctx, "systemctl", "restart", driveTimer); e != nil {
+			return fmt.Errorf("the schedule for files from GoreeCloud Drive did not start: %w", e)
+		}
+	}
 	return nil
 }
 
@@ -398,7 +418,7 @@ func (m *Machine) start(ctx context.Context, all map[string][]byte, was change) 
 // renew the last approval.
 func (m *Machine) restore(ctx context.Context, was change, strict bool) error {
 	old := map[string][]byte{}
-	for _, p := range replaced() {
+	for _, p := range m.replaced() {
 		raw, e := m.read(copyOf(p))
 		if e != nil {
 			return e
@@ -442,6 +462,16 @@ func (m *Machine) PlanBack() (string, error) {
 	if e != nil || !m.exists(oldRecord) {
 		return "", errors.New("no earlier version is kept here; nothing was changed")
 	}
+	var then log
+	if raw, e := m.read(oldRecord); e != nil || strictjson.Decode(raw, &then) != nil {
+		return "", errors.New("the copy of the setup record cannot be read; nothing was changed")
+	}
+	if !m.log.sameLink(then) {
+		if m.log.connected() {
+			return "", errors.New("Context was connected to GoreeCloud Drive after the last update, and the earlier version may not know how. Run \"gc-context lab disconnect\" first; nothing was changed")
+		}
+		return "", errors.New("Context was disconnected from GoreeCloud Drive after the last update, so the earlier version no longer fits; nothing was changed")
+	}
 	is, _ := about(old)
 	return "This puts the earlier Context program back and restarts the service:\n\n  " + is + "\n\nKeys, approvals, the policy and your files are not touched. The newer version is not kept.\n", nil
 }
@@ -461,7 +491,7 @@ func (m *Machine) Back(ctx context.Context) (string, error) {
 	var here map[string][]byte
 	if m.log.Update == nil {
 		here = map[string][]byte{}
-		for _, p := range replaced() {
+		for _, p := range m.replaced() {
 			if here[p], e = m.read(p); e != nil {
 				return "", fmt.Errorf("%w; nothing was changed", e)
 			}

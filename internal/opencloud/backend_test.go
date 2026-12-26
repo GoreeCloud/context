@@ -3,9 +3,13 @@ package opencloud
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -56,7 +60,7 @@ func config(s *server) Config {
 
 func refused(t *testing.T, m source.Metadata, b []byte, e error) {
 	t.Helper()
-	if e != ErrUnavailable || b != nil || m != (source.Metadata{}) {
+	if !errors.Is(e, ErrUnavailable) || b != nil || m != (source.Metadata{}) {
 		t.Fatalf("not refused cleanly: %+v %q %v", m, b, e)
 	}
 }
@@ -283,5 +287,66 @@ func TestFolderIDAndWordToken(t *testing.T) {
 	}
 	if len(s.requests) != 1 || s.requests[0] != "GET /dav/spaces/"+space+"!folder-1/a/b.md" {
 		t.Fatalf("%v", s.requests)
+	}
+}
+
+func TestReasons(t *testing.T) {
+	head := func(code int) func(http.ResponseWriter, *http.Request) {
+		return func(w http.ResponseWriter, r *http.Request) {
+			if code == http.StatusOK {
+				good(w, "0123456789")
+			}
+			w.WriteHeader(code)
+		}
+	}
+	all := []error{ErrDenied, ErrSignIn, ErrUnusable}
+	for _, x := range []struct {
+		name string
+		h    func(http.ResponseWriter, *http.Request)
+		want []error
+	}{
+		{"unauthorized", head(401), []error{ErrDenied, ErrSignIn}},
+		{"forbidden", head(403), []error{ErrDenied}}, {"not there", head(404), []error{ErrDenied}}, {"gone", head(410), []error{ErrDenied}},
+		{"too many", head(429), nil}, {"broken", head(500), nil}, {"bad gateway", head(502), nil}, {"down", head(503), nil}, {"moved", head(302), nil}, {"part", head(206), nil},
+		{"empty", func(w http.ResponseWriter, r *http.Request) { good(w, "") }, []error{ErrUnusable}},
+		{"too long", func(w http.ResponseWriter, r *http.Request) { good(w, "01234567890") }, []error{ErrUnusable}},
+		{"compressed", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Content-Encoding", "gzip"); good(w, "0") }, []error{ErrUnusable}},
+		{"no etag", func(w http.ResponseWriter, r *http.Request) { fmt.Fprint(w, "0") }, []error{ErrUnusable}},
+		{"cut off", func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Length", "9")
+			good(w, "0")
+			panic(http.ErrAbortHandler)
+		}, nil},
+	} {
+		s, b := start(t, x.h)
+		s.Config.ErrorLog = log.New(io.Discard, "", 0)
+		_, _, e := b.Snapshot(context.Background(), "a.md", 10)
+		for _, k := range all {
+			if !errors.Is(e, ErrUnavailable) || errors.Is(e, k) != slices.Contains(x.want, k) {
+				t.Errorf("%s: %v", x.name, e)
+			}
+		}
+	}
+	s, b := start(t, head(200))
+	s.Close()
+	if _, _, e := b.Snapshot(context.Background(), "a.md", 10); e != ErrUnavailable {
+		t.Errorf("no server: %v", e)
+	}
+}
+
+func TestReach(t *testing.T) {
+	code := 200
+	s, b := start(t, func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(code) })
+	if e := b.Reach(context.Background()); e != nil || len(s.requests) != 1 || s.requests[0] != "GET /dav/spaces/"+space+"/"+folder {
+		t.Fatalf("%v %v", e, s.requests)
+	}
+	for c, want := range map[int]error{401: ErrSignIn, 403: ErrDenied, 404: ErrDenied, 500: ErrUnavailable} {
+		if code = c; b.Reach(context.Background()) != want {
+			t.Errorf("%d", c)
+		}
+	}
+	var none *Backend
+	if none.Reach(context.Background()) != ErrUnavailable {
+		t.Error("no backend")
 	}
 }

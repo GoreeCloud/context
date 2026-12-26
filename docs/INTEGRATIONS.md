@@ -4,7 +4,7 @@ Planned interfaces: REST/OpenAPI, JSON Schema, stateless MCP, CLI, SDK and event
 
 Separate read/propose/approve/delete scopes, respect source ACLs, external processing consent, source revision and connector isolation. Keep core non-generative paths and import/export fallback.
 
-Document revision: rev.11 | Edition: 0.1.0 planning | Last edited: 2026-12-26T09:11:25+00:00
+Document revision: rev.12 | Edition: 0.1.0 planning | Last edited: 2026-12-26T10:19:27+00:00
 
 Existing AI memory and Nexus read/passport contracts inspected; see [foundation](FOUNDATION.md). No connector or transport qualified.
 
@@ -23,3 +23,5 @@ Accounts in the lab are plain Linux accounts. They are not connected to GoreeClo
 The lab can run under systemd. It does not use GoreeCloud Containers, which has nothing to install yet.
 
 GoreeCloud Drive: the same WebDAV backend reads from it, with an account for programs at an OpenID Connect provider. On 2026-12-26 it passed a test against a throwaway Drive and a throwaway GoreeCloud Identity with made-up accounts and files. It has not been used with a real Drive, and the service does not use it yet.
+
+GoreeCloud Drive in the lab: `lab connect` lets the service use files from there. Tested on throwaway machines with a throwaway Drive and Identity. GoreeCloud Identity is used only to sign in to Drive. Who may ask Context still depends on accounts of the operating system.

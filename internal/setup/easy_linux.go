@@ -130,6 +130,7 @@ type Health struct {
 	Unread      string   // Why the files could not be compared.
 	Backup      time.Time
 	RootKey     bool // The root key is still on this machine.
+	Link        Link // To GoreeCloud Drive.
 }
 
 // Health looks at everything and changes nothing.
@@ -154,6 +155,7 @@ func (m *Machine) Health(ctx context.Context, now time.Time) (Health, error) {
 	if m.log.Backup > 0 {
 		h.Backup = time.Unix(m.log.Backup, 0)
 	}
+	h.Link = m.link(ctx)
 	h.RootKey = m.exists(keysOf("root") + "/root.key")
 	if at, _ := m.lastApproval(); at > 0 {
 		h.Approved = time.Unix(at, 0)
@@ -184,7 +186,7 @@ func (h Health) end() time.Time { return h.Approved.Add(renewable) }
 
 // Well reports whether a question would be answered now and later.
 func (h Health) Well(now time.Time) bool {
-	return h.SetUp && !h.Interrupted && h.Running && h.Scheduled && h.InForce && h.Unread == "" && len(h.Differ) == 0 && !h.Rules && now.Before(h.end())
+	return h.SetUp && !h.Interrupted && h.Running && h.Scheduled && h.InForce && h.Unread == "" && len(h.Differ) == 0 && !h.Rules && now.Before(h.end()) && h.Link.well(now)
 }
 
 // Next is the most important thing to do now, and the command for it. Both are
@@ -197,6 +199,12 @@ func (h Health) Next(now time.Time) (what, command string) {
 		return "finish the update that was cut off, or go back.", "sudo gc-context lab update -back"
 	case !h.Running:
 		return "start Context.", "sudo systemctl start " + mainUnit
+	case h.Link.Connected && !h.Link.Scheduled:
+		return "start the schedule that looks into GoreeCloud Drive.", "sudo systemctl start " + driveTimer
+	case h.Link.Away:
+		return "check GoreeCloud Drive, Identity and the network. Context goes on by itself when they answer.", "sudo gc-context help drive"
+	case h.Link.Trouble != "":
+		return "put right what is wrong with GoreeCloud Drive. Context then goes on by itself.", "sudo gc-context help drive"
 	case h.Unread != "":
 		return "put right what is wrong with the policy or a file, then approve again.", "sudo gc-context help files"
 	case h.Approved.IsZero():
@@ -293,6 +301,8 @@ func (h Health) Print(w io.Writer, now time.Time, color bool) error {
 			line("Approved", bad("stopped")+", because something changed")
 		case !h.Running:
 			line("Approved", at+", and waits for Context to run")
+		case h.Link.Trouble != "" && (!h.Link.Away || !h.InForce):
+			line("Approved", at+", but "+bad("paused")+" because of GoreeCloud Drive")
 		case !h.InForce:
 			line("Approved", at+", but "+bad("not in force now"))
 		case !h.Scheduled:
@@ -311,6 +321,24 @@ func (h Health) Print(w io.Writer, now time.Time, color bool) error {
 			line("Files", fmt.Sprintf("%d, unchanged, but the policy is %s", h.Files, bad("different")))
 		default:
 			line("Files", fmt.Sprintf("%d, unchanged since you approved them", h.Files))
+		}
+		if l := h.Link; l.Connected {
+			last := "never checked"
+			if !l.Checked.IsZero() {
+				last = "last checked " + When(l.Checked, now)
+			}
+			switch {
+			case !l.Scheduled:
+				line("From Drive", bad("not looked at any more")+", "+last)
+			case l.Away:
+				line("From Drive", bad("no answer")+", "+last)
+			case l.Trouble != "":
+				line("From Drive", bad("stopped")+", "+last+".\n                "+l.Trouble)
+			case !l.well(now):
+				line("From Drive", bad("not checked lately")+", "+last)
+			default:
+				line("From Drive", good("yes")+", "+last)
+			}
 		}
 		if h.Backup.IsZero() {
 			line("Last backup", "none made with this version")
@@ -359,6 +387,9 @@ func (m *Machine) Review(ctx context.Context, color bool) (text, code string, er
 	}
 	if m.ping() != nil {
 		return "", "", errStopped
+	}
+	if e := m.refresh(ctx); e != nil {
+		return "", "", fmt.Errorf("nothing can be approved now: %w", e)
 	}
 	args := []string{"review", "-home", base + "/issuer", "-policy", policy}
 	if color {
