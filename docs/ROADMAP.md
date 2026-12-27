@@ -13,7 +13,7 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.23 | Edition: 0.1.0 planning | Last edited: 2026-12-26T22:27:33+00:00
+Document revision: rev.24 | Edition: 0.1.0 planning | Last edited: 2026-12-27T14:18:48+00:00
 
 Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
 
@@ -21,7 +21,7 @@ Second checkpoint: offline source catalog, exact grants and content digest valid
 
 Later checkpoints: offline trust, storage, acquisition, authority and gateway prototypes. CTX-001 remains open for Identity and Mesh contracts, upstream review and MIPS qualification.
 
-OpenCloud read backend and signed classification prototypes added. Live qualification passed on 2026-12-22.
+Read backend and signed classification prototypes added. Live qualification passed on 2026-12-22.
 
 Key lifecycle and current-catalog prototypes added.
 
@@ -53,7 +53,7 @@ The lab runs on one server with made-up files, and a backup from there was resto
 
 Power cuts tested on a virtual machine, and two weaknesses in removal corrected. Next: read real sources, starting with one made-up folder.
 
-The reader for OpenCloud can sign in to GoreeCloud Drive through an identity provider. Next: let the service use it, with made-up files.
+The reader can sign in to GoreeCloud Drive through an identity provider. Next: let the service use it, with made-up files.
 
 The lab reads files from GoreeCloud Drive. Next: a real account for it with one made-up folder, then reading long documents by section.
 

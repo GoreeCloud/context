@@ -4,7 +4,7 @@ Planned interfaces: REST/OpenAPI, JSON Schema, stateless MCP, CLI, SDK and event
 
 Separate read/propose/approve/delete scopes, respect source ACLs, external processing consent, source revision and connector isolation. Keep core non-generative paths and import/export fallback.
 
-Document revision: rev.12 | Edition: 0.1.0 planning | Last edited: 2026-12-26T10:19:27+00:00
+Document revision: rev.13 | Edition: 0.1.0 planning | Last edited: 2026-12-27T14:18:48+00:00
 
 Existing AI memory and Nexus read/passport contracts inspected; see [foundation](FOUNDATION.md). No connector or transport qualified.
 
@@ -12,7 +12,7 @@ Resolver treats catalog and identity assertion as trusted operator input, not an
 
 Source reads go through the `source.Backend` interface. An integration must supply its own scoped, read-only credential and honor cancellation and byte limits. No backend is included or qualified.
 
-OpenCloud: a read-only WebDAV backend is included. On 2026-12-22 it passed a live test against OpenCloud 9.1.1 with synthetic files and an account limited to one shared folder. It is not connected to real data or approved for production. GoreeCloud Identity, Mesh, Open Sync, Wardveil and GoreeShield are not integrated.
+GoreeCloud Drive: a read-only WebDAV backend is included. On 2026-12-22 it passed a live test against the document store used before Drive, version 9.1.1, with synthetic files and an account limited to one shared folder. It is not connected to real data or approved for production. GoreeCloud Identity, Mesh, Open Sync, Wardveil and GoreeShield are not integrated.
 
 MCP: the lab offers revision `2026-07-28` over standard input and output. It is not registered with GoreeCloud Mesh or Nexus and does not use GoreeCloud Identity.
 

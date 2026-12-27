@@ -8,7 +8,7 @@ P2: Context Passport, historical revision inspection, relationship graph, verifi
 
 All features remain planned; acceptance requires source ACL enforcement, provenance, explicit partial failures, correct task outcomes, user control and tested portability.
 
-Document revision: rev.19 | Edition: 0.1.0 planning | Last edited: 2026-12-26T22:27:33+00:00
+Document revision: rev.20 | Edition: 0.1.0 planning | Last edited: 2026-12-27T14:18:48+00:00
 
 Initial offline compiler fixture exists on development branch; production resolver, trusted adapters, relevance ranking, token budget, conflict resolution and authentication remain planned.
 
@@ -16,11 +16,11 @@ Offline policy/catalog resolver prototype exists. Authenticated Identity princip
 
 Signature verification, a replay ledger, encrypted snapshots and a source-read contract now exist as offline prototypes. Identity-issued principals, key and digest distribution, revocation delivery, live ACL checks, a production database and qualified backends remain planned.
 
-Backends for other sources, live qualification of the OpenCloud backend, key storage and rotation, and catalog digest distribution remain planned.
+Backends for other sources, live qualification of the backend for GoreeCloud Drive, key storage and rotation, and catalog digest distribution remain planned.
 
 Key storage, rotation and current-catalog selection exist as prototypes. Wrapping-key supply, document delivery, scheduled renewal and expiry alerts remain planned.
 
-A first local service and command-line tool exist for lab use. Separate issuer, refresher and agent accounts, OpenCloud sources in the service, MCP, and managed start-up remain planned.
+A first local service and command-line tool exist for lab use. Separate issuer, refresher and agent accounts, sources on a server in the service, MCP, and managed start-up remain planned.
 
 A first MCP interface exists for lab use. MCP over HTTP, Identity-based sign-in and Mesh registration remain planned.
 
