@@ -101,12 +101,19 @@ func (m *Machine) listed() []string {
 	return out
 }
 
-// PlanConnect says what Connect would do.
-func (m *Machine) PlanConnect(r lab.Remote) (string, error) {
+// CanConnect says whether Connect could start, before anybody is asked anything.
+func (m *Machine) CanConnect() error { return m.canConnect() }
+
+// PlanConnect says what Connect would do. name is what its owner calls the
+// folder, if that is known.
+func (m *Machine) PlanConnect(r lab.Remote, name string) (string, error) {
 	if e := m.canConnect(); e != nil {
 		return "", e
 	}
 	what := "one folder, " + suspect.Plain(r.Folder)
+	if name != "" {
+		what = fmt.Sprintf("one folder, \"%s\"", suspect.Plain(name))
+	}
 	if r.Folder == "" {
 		what = "THE WHOLE DRIVE " + suspect.Plain(r.Space)
 	}

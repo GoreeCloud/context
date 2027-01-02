@@ -13,7 +13,7 @@
 
 No dates or releases are guaranteed. Acceptance requires exact-revision evidence, no unauthorized disclosures in defined tests, source attribution, preserved required instructions or explicit failure, lossless supported export and recovery.
 
-Document revision: rev.24 | Edition: 0.1.0 planning | Last edited: 2026-12-27T14:18:48+00:00
+Document revision: rev.25 | Edition: 0.1.0 planning | Last edited: 2027-01-02T00:53:39+00:00
 
 Foundation checkpoint: scoped offline compiler prototype and partial reuse review; CTX-001 remains open for full contract, upstream and MIPS qualification.
 
@@ -58,3 +58,5 @@ The reader can sign in to GoreeCloud Drive through an identity provider. Next: l
 The lab reads files from GoreeCloud Drive. Next: a real account for it with one made-up folder, then reading long documents by section.
 
 Long documents of rules are read by section. Next: a real account for GoreeCloud Drive with one made-up folder.
+
+Connecting to GoreeCloud Drive needs no IDs any more. Next: a real account for it with one made-up folder.
