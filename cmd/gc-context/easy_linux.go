@@ -30,6 +30,7 @@ This is a lab version: use made-up files only.
   sudo gc-context status     is everything well, and what is next?
   sudo gc-context approve    look at your files and approve them
   sudo gc-context ask "When is the trip?"
+  sudo gc-context connect    also read files from GoreeCloud Drive
 
 Help with one thing: gc-context help TOPIC
   files, drive, approve, ask, backup, root-key, update, remove
@@ -59,8 +60,9 @@ Context can read files from GoreeCloud Drive too. It never writes there.
 
 1. In Identity, make an account for programs, only for Context.
 2. In Drive, share one folder with it, for viewing only.
-3. Connect. It asks for the secret of that account, and does not show it:
-   sudo gc-context lab connect -h
+3. Connect, step by step. You need the address of your Drive, the name of the
+   account and its secret:
+   sudo gc-context connect
 4. List files in /etc/gc-context/policy.json with a path that starts with
    "drive/", for example "drive/Trips/Oslo.md". Then approve them:
    sudo gc-context approve
@@ -142,7 +144,7 @@ var machine = setup.Real
 
 func easy(name string) bool {
 	switch name {
-	case "setup", "status", "approve", "ask", "help", "-h", "-help", "--help":
+	case "setup", "status", "approve", "ask", "connect", "help", "-h", "-help", "--help":
 		return true
 	}
 	return false
@@ -160,6 +162,10 @@ func easyCommand(args []string, in io.Reader, out, notes io.Writer) error {
 	raw := new(bool)
 	if name == "ask" {
 		raw = f.Bool("json", false, "print the answer as Context wrote it")
+	}
+	ca := new(string)
+	if name == "connect" {
+		ca = f.String("ca", "", "file with your own certificate authority, if you use one")
 	}
 	if e := f.Parse(rest); e != nil {
 		return e
@@ -186,6 +192,8 @@ func easyCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		return h.Print(out, time.Now(), colorful(out))
 	case "approve":
 		return approve(ctx, m, in, notes)
+	case "connect":
+		return connect(ctx, m, in, notes, *ca)
 	}
 	p, text, e := m.Ask(ctx, question)
 	if e != nil {

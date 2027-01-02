@@ -299,7 +299,7 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		if e != nil {
 			return e
 		}
-		what, e := m.PlanConnect(r)
+		what, e := m.PlanConnect(r, "")
 		if e != nil {
 			return e
 		}

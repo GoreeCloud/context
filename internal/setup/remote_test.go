@@ -201,14 +201,14 @@ func TestFirstLookDecides(t *testing.T) {
 
 func TestConnectTakesNothingOver(t *testing.T) {
 	f := newFake(t)
-	if _, e := f.PlanConnect(drive1); e != errNotSetUp {
+	if _, e := f.PlanConnect(drive1, ""); e != errNotSetUp {
 		t.Fatal(e)
 	}
 	f.install()
 	try := func(name string) {
 		t.Helper()
 		before, users := f.contents(), len(f.users)
-		if _, e := f.PlanConnect(drive1); e == nil {
+		if _, e := f.PlanConnect(drive1, ""); e == nil {
 			t.Error(name, "planned")
 		}
 		if _, e := f.Connect(context.Background(), drive1, driveKey); e == nil || !same2(before, f.contents()) || len(f.users) != users {
@@ -241,12 +241,12 @@ func TestConnectTakesNothingOver(t *testing.T) {
 	if _, e := f.Connect(context.Background(), bad, driveKey); e == nil {
 		t.Error("accepted")
 	}
-	if text, e := f.PlanConnect(drive1); e != nil || !strings.Contains(text, "one folder, a$b!c") || !strings.Contains(text, "never writes") {
+	if text, e := f.PlanConnect(drive1, ""); e != nil || !strings.Contains(text, "one folder, a$b!c") || !strings.Contains(text, "never writes") {
 		t.Fatal(text, e)
 	}
 	whole := drive1
 	whole.Folder = ""
-	if text, _ := f.PlanConnect(whole); !strings.Contains(text, "THE WHOLE DRIVE") {
+	if text, _ := f.PlanConnect(whole, ""); !strings.Contains(text, "THE WHOLE DRIVE") {
 		t.Fatal(text)
 	}
 }

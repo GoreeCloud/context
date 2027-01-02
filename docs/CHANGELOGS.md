@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.29 | Edition: 0.1.0 planning | Last edited: 2026-12-27T14:18:48+00:00
+Document revision: rev.30 | Edition: 0.1.0 planning | Last edited: 2027-01-02T00:53:39+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -64,3 +64,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-26: instructions can be read by section (`by_section`, `always`), and files can have 1 MB. Fixed: a question could be refused when two overlapped and the clock moved to the next second. An earlier version refuses a policy with the new settings. No release.
 
 2026-12-27: `SECURITY.md` says where to report a security problem. The documents name GoreeCloud Drive as the source instead of the document store used before. No release.
+
+2027-01-02: `gc-context connect` leads through connecting to GoreeCloud Drive. It finds the sign-in address and the shared folders by itself and accepts only a folder that is shared for viewing. `lab connect` stays for scripts. No release.

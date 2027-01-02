@@ -125,7 +125,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.18 | Edition: 0.1.0 development | Last edited: 2026-12-26T22:27:33+00:00
+Document revision: rev.19 | Edition: 0.1.0 development | Last edited: 2027-01-02T00:23:57+00:00
 
 ## Connecting an AI program
 
@@ -301,12 +301,20 @@ On a machine where Context is set up as a service, it can also read files from G
 
 1. In the identity provider, make an account for programs, only for Context. What it needs is in [FOUNDATION](FOUNDATION.md), "GoreeCloud Drive and sign-in through an identity provider".
 2. In Drive, share one folder with it, for viewing only.
-3. Connect. It shows what it will do, asks for a yes, and then for the secret, which is not shown:
+3. Connect, step by step:
+
+```sh
+sudo gc-context connect
+```
+
+It asks for the address of your Drive, the name of the account and its secret, which is not shown. It finds the sign-in address and the shared folders by itself, lets you choose one, shows what it will do, and asks for a yes. Nothing is changed before that. A folder that the account could also change is not accepted until its share allows only viewing. If you use your own certificate authority, add `-ca FILE`.
+
+A script does the same in one line. It needs the ID of the folder and reads the secret from its input:
 
 ```sh
 sudo gc-context lab connect -drive https://drive.example.org \
   -sign-in https://id.example.org/realms/home/protocol/openid-connect/token \
-  -account context-reader -folder 'ID-OF-THE-FOLDER'
+  -account context-reader -folder 'ID-OF-THE-FOLDER' -yes
 ```
 
 4. List files in the policy with a path that starts with `drive/`, and approve them. For `Trips/Oslo.md` in that folder, the path is `drive/Trips/Oslo.md`.

@@ -1,7 +1,8 @@
 // Package opencloud is a read-only WebDAV snapshot backend for OpenCloud, and
 // for GoreeCloud Drive, which is built on it. To the file server it issues only
 // GET requests below one configured folder. It has no default server, follows
-// no redirects, uses no proxy and never lists directories.
+// no redirects, uses no proxy and never lists directories. Only FindSignIn and
+// Shares, which help a person to connect, ask a Drive for something else.
 package opencloud
 
 import (
