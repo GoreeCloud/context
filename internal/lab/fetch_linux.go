@@ -53,14 +53,30 @@ type Remote struct {
 	Drive   string `json:"drive"`   // https://host
 	SignIn  string `json:"sign_in"` // The token address of the identity provider.
 	Client  string `json:"client"`
+	Issuer  string `json:"issuer,omitempty"` // The name of the provider. Only with a key.
 	Space   string `json:"space"`
 	Folder  string `json:"folder,omitempty"` // A folder's ID. Empty means the whole space.
 	CA      string `json:"ca,omitempty"`     // A private authority, as PEM.
 }
 
+// IsKey reports whether this is a key and not a secret.
+func IsKey(secret string) bool { return strings.HasPrefix(secret, "-----BEGIN ") }
+
+// Account is how the account signs in, with a secret or a key.
+func (r Remote) Account(secret string) opencloud.SignIn {
+	s := opencloud.SignIn{TokenURL: r.SignIn, ClientID: r.Client, Issuer: r.Issuer}
+	if IsKey(secret) {
+		s.Key = secret
+	} else {
+		s.Secret = secret
+	}
+	return s
+}
+
 // Open checks everything that can be checked without the network.
 func (r Remote) Open(secret string) (*opencloud.Backend, error) {
-	c := opencloud.Config{Origin: r.Drive, SpaceID: r.Space, FolderID: r.Folder, Whole: r.Folder == "", SignIn: &opencloud.SignIn{TokenURL: r.SignIn, ClientID: r.Client, Secret: secret}}
+	s := r.Account(secret)
+	c := opencloud.Config{Origin: r.Drive, SpaceID: r.Space, FolderID: r.Folder, Whole: r.Folder == "", SignIn: &s}
 	if r.CA != "" {
 		if c.RootCAs = x509.NewCertPool(); !c.RootCAs.AppendCertsFromPEM([]byte(r.CA)) {
 			return nil, errors.New("the private authority is not a certificate in PEM form")
@@ -68,7 +84,7 @@ func (r Remote) Open(secret string) (*opencloud.Backend, error) {
 	}
 	b, e := opencloud.New(c)
 	if e != nil || r.Version != 1 {
-		return nil, errors.New("an address, an ID or the secret does not have the right form. Addresses start with https:// and the secret has at least 32 characters")
+		return nil, errors.New("an address, an ID, the secret or the key does not have the right form. Addresses start with https://, a secret has at least 32 characters, and a key is a P-256 key in PEM form")
 	}
 	return b, nil
 }

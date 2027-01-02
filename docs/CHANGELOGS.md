@@ -3,7 +3,7 @@
 ## 2026-12-21 — planning documentation
 Initial product description, planned features, roadmap, integration boundaries and competitive objectives. No software release or deployment.
 
-Document revision: rev.30 | Edition: 0.1.0 planning | Last edited: 2027-01-02T00:53:39+00:00
+Document revision: rev.31 | Edition: 0.1.0 planning | Last edited: 2027-01-02T01:40:29+00:00
 
 2026-12-21: offline compiler fixture, tests and proposed hosted CI; no release.
 
@@ -66,3 +66,5 @@ Behavior change for internal callers: `authority.BindCatalog` now binds the cata
 2026-12-27: `SECURITY.md` says where to report a security problem. The documents name GoreeCloud Drive as the source instead of the document store used before. No release.
 
 2027-01-02: `gc-context connect` leads through connecting to GoreeCloud Drive. It finds the sign-in address and the shared folders by itself and accepts only a folder that is shared for viewing. `lab connect` stays for scripts. No release.
+
+2027-01-02: Context can sign in to GoreeCloud Drive with a key (ES256, RFC 7523), which is the only way that GoreeCloud Identity offers programs. `connect` asks for the key file, and `lab connect` has `-key` and `-issuer`. An earlier version does not understand such a connection. No release.

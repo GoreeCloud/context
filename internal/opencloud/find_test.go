@@ -20,12 +20,13 @@ type home struct {
 	finger    string // What Drive says about the sign-in. ISSUER is replaced.
 	about     string // What the provider says about itself.
 	list      string
+	me        string
 	status    int // Of the first answer of Drive, if it is not 200.
 }
 
 func newHome(t *testing.T) *home {
 	t.Helper()
-	h := &home{roots: x509.NewCertPool(), finger: `{"subject":"x","links":[{"rel":"other","href":"https://elsewhere.test"},{"rel":"` + issuerLink + `","href":"ISSUER"}]}`, about: `{"issuer":"ISSUER","token_endpoint":"ISSUER/token","more":1}`, list: `{"value":[]}`}
+	h := &home{roots: x509.NewCertPool(), finger: `{"subject":"x","links":[{"rel":"other","href":"https://elsewhere.test"},{"rel":"` + issuerLink + `","href":"ISSUER"}]}`, about: `{"issuer":"ISSUER","token_endpoint":"ISSUER/token","more":1}`, list: `{"value":[]}`, me: `{"displayName":"Made-up reader","id":"1"}`}
 	serve := func(name string, do func(w http.ResponseWriter, r *http.Request)) *httptest.Server {
 		s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			h.asked = append(h.asked, name+" "+r.Method+" "+r.URL.RequestURI()+" "+strings.SplitN(r.Header.Get("Authorization")+" ", " ", 2)[0])
@@ -58,6 +59,8 @@ func newHome(t *testing.T) *home {
 			fmt.Fprint(w, fill(h.finger)) // A good answer does not make up for it.
 		case r.URL.Path == "/.well-known/webfinger" && r.URL.Query().Get("resource") == h.drive.URL:
 			fmt.Fprint(w, fill(h.finger))
+		case r.URL.Path == aboutMe && r.Header.Get("Authorization") == "Bearer "+tokenName(1):
+			fmt.Fprint(w, h.me)
 		case r.URL.Path == sharedWithMe && r.Header.Get("Authorization") == "Bearer "+tokenName(1):
 			fmt.Fprint(w, h.list)
 		default:
@@ -69,10 +72,18 @@ func newHome(t *testing.T) *home {
 
 func (h *home) issuer() string { return h.id.URL + "/realms/x" }
 func (h *home) find() (string, error) {
-	return FindSignIn(context.Background(), h.drive.URL, h.roots)
+	issuer, token, e := FindSignIn(context.Background(), h.drive.URL, h.roots)
+	if (issuer == h.issuer()) != (e == nil) {
+		return "wrong issuer " + issuer, e
+	}
+	return token, e
 }
 func (h *home) shares(secret string) ([]Share, error) {
-	return Shares(context.Background(), h.drive.URL, SignIn{TokenURL: h.issuer() + "/token", ClientID: "context-reader", Secret: secret}, h.roots)
+	called, out, e := Shares(context.Background(), h.drive.URL, SignIn{TokenURL: h.issuer() + "/token", ClientID: "context-reader", Secret: secret}, h.roots)
+	if (called == "Made-up reader") != (e == nil) {
+		return nil, fmt.Errorf("wrong name %q, %w", called, e)
+	}
+	return out, e
 }
 
 func TestFindSignIn(t *testing.T) {
@@ -122,12 +133,12 @@ func TestFindSignIn(t *testing.T) {
 		t.Error("broken server:", e)
 	}
 	h.status = 0
-	if _, e := FindSignIn(context.Background(), h.drive.URL, nil); !errors.Is(e, ErrUnavailable) || errors.Is(e, ErrUnusable) {
+	if _, _, e := FindSignIn(context.Background(), h.drive.URL, nil); !errors.Is(e, ErrUnavailable) || errors.Is(e, ErrUnusable) {
 		t.Error("unknown certificate:", e)
 	}
 	n := len(h.asked)
 	for _, bad := range []string{"", "drive.example.test", "http://drive.example.test", h.drive.URL + "/", h.drive.URL + "/x", h.drive.URL + "?x", "https://a@drive.example.test", "https://dríve.example.test"} {
-		if _, e := FindSignIn(context.Background(), bad, h.roots); !errors.Is(e, ErrUnusable) || len(h.asked) != n {
+		if _, _, e := FindSignIn(context.Background(), bad, h.roots); !errors.Is(e, ErrUnusable) || len(h.asked) != n {
 			t.Errorf("%q: %v", bad, e)
 		}
 	}
@@ -148,7 +159,7 @@ func TestShares(t *testing.T) {
 	if got, e := h.shares(programSecret); e != nil || len(got) != 0 {
 		t.Fatal(got, e)
 	}
-	if want := []string{"id POST /realms/x/token Basic", "drive GET " + sharedWithMe + " Bearer"}; !slices.Equal(h.asked, want) {
+	if want := []string{"id POST /realms/x/token Basic", "drive GET " + aboutMe + " Bearer", "drive GET " + sharedWithMe + " Bearer"}; !slices.Equal(h.asked, want) {
 		t.Fatalf("%q", h.asked)
 	}
 	h.list = `{"value":[` + strings.Join([]string{
@@ -189,7 +200,11 @@ func TestShares(t *testing.T) {
 	if _, e = h.shares(programSecret); !errors.Is(e, ErrUnusable) {
 		t.Error("too many:", e)
 	}
-	h.list = "<html>"
+	h.me = "<html>"
+	if _, e = h.shares(programSecret); !errors.Is(e, ErrUnusable) {
+		t.Error("no name:", e)
+	}
+	h.me, h.list = `{"displayName":"Made-up reader"}`, "<html>"
 	if _, e = h.shares(programSecret); !errors.Is(e, ErrUnusable) {
 		t.Error("not JSON:", e)
 	}

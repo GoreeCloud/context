@@ -4,7 +4,7 @@ Planned interfaces: REST/OpenAPI, JSON Schema, stateless MCP, CLI, SDK and event
 
 Separate read/propose/approve/delete scopes, respect source ACLs, external processing consent, source revision and connector isolation. Keep core non-generative paths and import/export fallback.
 
-Document revision: rev.14 | Edition: 0.1.0 planning | Last edited: 2027-01-02T00:53:39+00:00
+Document revision: rev.15 | Edition: 0.1.0 planning | Last edited: 2027-01-02T01:40:29+00:00
 
 Existing AI memory and Nexus read/passport contracts inspected; see [foundation](FOUNDATION.md). No connector or transport qualified.
 
@@ -27,3 +27,5 @@ GoreeCloud Drive: the same WebDAV backend reads from it, with an account for pro
 GoreeCloud Drive in the lab: `lab connect` lets the service use files from there. Tested on throwaway machines with a throwaway Drive and Identity. GoreeCloud Identity is used only to sign in to Drive. Who may ask Context still depends on accounts of the operating system.
 
 Connecting to GoreeCloud Drive step by step uses its WebFinger answer, the discovery document of the identity provider, and its list of shared folders. All three are only read, and only while a person connects.
+
+GoreeCloud Identity: an account for programs signs in with a key. Identity has to know the program `drive-context` for this.

@@ -125,7 +125,7 @@ The agent is told only that the request was refused. Common reasons:
 
 Stop the service, then delete `~/ctxlab` and `~/ctxlab-keys`.
 
-Document revision: rev.19 | Edition: 0.1.0 development | Last edited: 2027-01-02T00:23:57+00:00
+Document revision: rev.20 | Edition: 0.1.0 development | Last edited: 2027-01-02T01:40:29+00:00
 
 ## Connecting an AI program
 
@@ -307,9 +307,11 @@ On a machine where Context is set up as a service, it can also read files from G
 sudo gc-context connect
 ```
 
-It asks for the address of your Drive, the name of the account and its secret, which is not shown. It finds the sign-in address and the shared folders by itself, lets you choose one, shows what it will do, and asks for a yes. Nothing is changed before that. A folder that the account could also change is not accepted until its share allows only viewing. If you use your own certificate authority, add `-ca FILE`.
+It asks for the address of your Drive, the name of the account, and the file with its key. An account with a secret works too; the secret is not shown. It finds the sign-in address and the shared folders by itself, lets you choose one, shows what it will do, and asks for a yes. Nothing is changed before that. A folder that the account could also change is not accepted until its share allows only viewing. If you use your own certificate authority, add `-ca FILE`.
 
-A script does the same in one line. It needs the ID of the folder and reads the secret from its input:
+GoreeCloud Identity gives programs a key and no secret. Make one with its tool `client-key`, where Context runs, and give Identity only the public half. Context keeps a copy of the key, so delete the file afterwards.
+
+A script does the same in one line. It needs the ID of the folder and reads the secret from its input. With a key, use `-key FILE -issuer https://id.example.org/realms/home` instead:
 
 ```sh
 sudo gc-context lab connect -drive https://drive.example.org \
@@ -322,7 +324,7 @@ sudo gc-context lab connect -drive https://drive.example.org \
 How it works:
 
 - **One job, one account.** `gc-context-drive` fetches the files that the policy lists, once a minute. It is the only job that may use the network. It cannot read your other files, the keys or the policy folder.
-- **The secret** is in one file that only an administrator can read. systemd hands it to the job each time. It is not in a backup.
+- **The secret or key** is in one file that only an administrator can read. systemd hands it to the job each time. It is not in a backup.
 - **Copies are never passed off as current.** The job writes down when it last saw all files in Drive. An approval ends at most five minutes after that moment, whatever happens.
 - **A change needs a new look.** If a file changes in Drive, nothing is served until a person approves it, like any other file.
 - **Withdrawn means gone.** When Drive refuses a file, its copy is deleted in the next round.

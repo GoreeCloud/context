@@ -117,6 +117,10 @@ func (m *Machine) PlanConnect(r lab.Remote, name string) (string, error) {
 	if r.Folder == "" {
 		what = "THE WHOLE DRIVE " + suspect.Plain(r.Space)
 	}
+	secret := "secret"
+	if r.Issuer != "" {
+		secret = "key"
+	}
 	return fmt.Sprintf(`This lets Context read files from GoreeCloud Drive. It never writes there.
 
   Drive:    %s
@@ -126,10 +130,10 @@ func (m *Machine) PlanConnect(r lab.Remote, name string) (string, error) {
 
 Once a minute it brings the files that your policy lists, and no others. It adds
 an account that nobody can log in to, %s, for that one job. Only this
-job may use the network. The secret is kept in %s,
+job may use the network. The %s is kept in %s,
 which only an administrator can read. "gc-context lab disconnect" takes all of it
 away again, with the copies.
-`, suspect.Plain(r.Drive), suspect.Plain(r.SignIn), suspect.Plain(r.Client), what, fetcher, driveSecret), nil
+`, suspect.Plain(r.Drive), suspect.Plain(r.SignIn), suspect.Plain(r.Client), what, fetcher, secret, driveSecret), nil
 }
 
 func (m *Machine) canConnect() error {
@@ -259,7 +263,7 @@ func trouble(c lab.Checked) string {
 	}
 	switch c.State {
 	case lab.FetchSignIn:
-		return "GoreeCloud Drive or Identity refused the sign-in. The account may be switched off, or the secret may be wrong or old"
+		return "GoreeCloud Drive or Identity refused the sign-in. The account may be switched off, or its secret or key may be wrong or old"
 	case lab.FetchDenied:
 		if c.File == "" {
 			return "GoreeCloud Drive does not let this account open the folder. It may not be shared with it any more"

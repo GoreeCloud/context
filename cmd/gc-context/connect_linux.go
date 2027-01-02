@@ -12,6 +12,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/GoreeCloud/context/internal/lab"
 	"github.com/GoreeCloud/context/internal/opencloud"
@@ -49,17 +50,19 @@ Context can read the files in one folder of your Drive. It never writes there.
 
 Before you start:
 - In Identity, make an account for programs, only for Context.
-- In Drive, share one folder with it, for viewing only.
+- In Drive, share one folder with it, for viewing only. Drive knows the account
+  only after its first sign-in, so you can also do this when the list is empty.
 
 Nothing is changed before the last question. Ctrl+C stops at any time.`)
 
+	issuer := ""
 	for try := 1; ; try++ {
 		s, e := askLine(ctx, in, notes, errNotChanged, script, "\nAddress of your Drive, for example https://drive.example.org: ")
 		if e != nil {
 			return e
 		}
 		if r.Drive, e = driveAddress(s); e == nil {
-			if r.SignIn, e = opencloud.FindSignIn(ctx, r.Drive, roots); e == nil {
+			if issuer, r.SignIn, e = opencloud.FindSignIn(ctx, r.Drive, roots); e == nil {
 				break
 			}
 			if errors.Is(e, opencloud.ErrUnusable) {
@@ -80,30 +83,42 @@ Nothing is changed before the last question. Ctrl+C stops at any time.`)
 	if e != nil {
 		return errNotChanged
 	}
-	say("\nYour Drive signs in with %s. The secret goes there and nowhere else.\nIf you do not know that address, stop here.", at.Host)
+	say("\nYour Drive signs in with %s. If you do not know that address, stop here.\nA secret goes there and nowhere else. A key never leaves this machine.", at.Host)
 
 	var shares []opencloud.Share
-	var secret string
+	var secret, keyFile, called string
 	for try := 1; ; try++ {
 		s, e := askLine(ctx, in, notes, errNotChanged, script, "\nName of the account in Identity: ")
 		if e != nil {
 			return e
 		}
 		r.Client = strings.TrimSpace(s)
-		if secret, e = askSecret(ctx, in, notes, true); e != nil {
+		if keyFile, e = askLine(ctx, in, notes, errNotChanged, script, "\nFile with its key, or Enter if it has a secret: "); e != nil {
 			return e
 		}
-		shares, e = opencloud.Shares(ctx, r.Drive, opencloud.SignIn{TokenURL: r.SignIn, ClientID: r.Client, Secret: secret}, roots)
+		keyFile = strings.TrimSpace(keyFile)
+		var bad error // The key file cannot be used.
+		if r.Issuer = ""; keyFile == "" {
+			if secret, e = askSecret(ctx, in, notes, true); e != nil {
+				return e
+			}
+		} else if secret, bad = readKey(keyFile); bad == nil {
+			r.Issuer = issuer
+		}
+		if e = bad; e == nil {
+			called, shares, e = opencloud.Shares(ctx, r.Drive, r.Account(secret), roots)
+		}
 		if e == nil {
 			break
 		}
 		switch {
 		case ctx.Err() != nil:
 			return errNotChanged
+		case bad != nil:
 		case errors.Is(e, opencloud.ErrSignIn):
-			e = errors.New("this account and secret are refused. The account may also be switched off, or not allowed to use Drive")
+			e = errors.New("this account is refused. Its name, secret or key may be wrong. The account may also be switched off, or not allowed to use Drive")
 		case errors.Is(e, opencloud.ErrUnusable):
-			e = errors.New("the account or the secret does not have the right form. The name has no spaces, and the secret has at least 32 characters")
+			e = errors.New("the account, its secret or its key does not have the right form. The name has no spaces, a secret has at least 32 characters, and a key is a P-256 key in PEM form")
 		default:
 			return errors.New("GoreeCloud Drive or Identity does not answer. Try again later; nothing was changed")
 		}
@@ -113,8 +128,9 @@ Nothing is changed before the last question. Ctrl+C stops at any time.`)
 		say("\n%s. Try again.", sentence(e))
 	}
 
-	share, e := choose(ctx, in, notes, say, shares, suspect.Plain(r.Client), func() ([]opencloud.Share, error) {
-		return opencloud.Shares(ctx, r.Drive, opencloud.SignIn{TokenURL: r.SignIn, ClientID: r.Client, Secret: secret}, roots)
+	share, e := choose(ctx, in, notes, say, shares, suspect.Plain(called), func() ([]opencloud.Share, error) {
+		_, again, e := opencloud.Shares(ctx, r.Drive, r.Account(secret), roots)
+		return again, e
 	})
 	if e != nil {
 		return e
@@ -131,8 +147,38 @@ Nothing is changed before the last question. Ctrl+C stops at any time.`)
 	if e != nil {
 		return e
 	}
-	say("\n%s", strings.TrimSuffix(text, "\n"))
+	say("\n%s", strings.TrimSuffix(text+keyNote(keyFile), "\n"))
 	return nil
+}
+
+// readKey reads the private key of an account. A file that others can read is
+// refused, because such a key may be known already.
+func readKey(name string) (string, error) {
+	f, e := os.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if e != nil {
+		return "", errors.New("the key file cannot be opened. Use its full path, for example /home/you/context.key")
+	}
+	defer f.Close()
+	st, e := f.Stat()
+	switch {
+	case e != nil || !st.Mode().IsRegular() || st.Size() > 4096:
+		return "", errors.New("that file is not a key")
+	case st.Mode().Perm()&0077 != 0:
+		return "", errors.New("other people on this machine can read the key file. Make a new key, in a file that only you can read")
+	}
+	raw, e := io.ReadAll(io.LimitReader(f, 4096))
+	key := strings.TrimSpace(string(raw))
+	if e != nil || !lab.IsKey(key) {
+		return "", errors.New("that file is not a key")
+	}
+	return key, nil
+}
+
+func keyNote(file string) string {
+	if file == "" {
+		return ""
+	}
+	return "\nContext has its own copy of the key now. Delete " + suspect.Plain(file) + ", so that there is only one.\n"
 }
 
 // choose lets a person pick one folder. One that could also be changed is not
@@ -142,10 +188,10 @@ func choose(ctx context.Context, in io.Reader, notes io.Writer, say func(string,
 	for {
 		question := "\nNumber of the folder, or Enter to look again: "
 		if len(shares) == 0 {
-			say("\nThe sign-in works, but no folder is shared with %s yet.\nIn Drive, share one folder with it, for viewing only.", account)
+			say("\nThe sign-in works, but no folder is shared with this account yet. In Drive, it is\ncalled \"%s\". Share one folder with it there, for viewing only.", account)
 			question = "\nPress Enter to look again: "
 		} else {
-			say("\nFolders that are shared with %s:\n", account)
+			say("\nFolders that are shared with \"%s\":\n", account)
 			for i, x := range shares {
 				line := fmt.Sprintf("  %2d  %s", i+1, suspect.Plain(x.Name))
 				if x.From != "" {

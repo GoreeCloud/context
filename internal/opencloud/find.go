@@ -18,6 +18,7 @@ const (
 	maxShares     = 99
 	issuerLink    = "http://openid.net/specs/connect/1.0/issuer"
 	sharedWithMe  = "/graph/v1beta1/me/drive/sharedWithMe"
+	aboutMe       = "/graph/v1.0/me"
 )
 
 // The roles of Drive that allow looking and nothing else. Any other role, also
@@ -81,12 +82,12 @@ func decode(r io.Reader, into any) error {
 }
 
 // FindSignIn asks a Drive which identity provider it trusts, and that provider
-// for the address where a program signs in. No credential is sent. The provider
+// for the address where a program signs in. It returns both. No credential is sent. The provider
 // has to confirm its own name, and the address has to be on the same host.
 // ErrUnusable means that something answered, but not as a Drive does.
-func FindSignIn(ctx context.Context, origin string, roots *x509.CertPool) (string, error) {
+func FindSignIn(ctx context.Context, origin string, roots *x509.CertPool) (issuer, token string, err error) {
 	if _, ok := address(origin, false); !ok {
-		return "", ErrUnusable
+		return "", "", ErrUnusable
 	}
 	client := newClient(roots)
 	var finger struct {
@@ -96,47 +97,59 @@ func FindSignIn(ctx context.Context, origin string, roots *x509.CertPool) (strin
 		} `json:"links"`
 	}
 	if e := fetchJSON(ctx, client, origin+"/.well-known/webfinger?resource="+url.QueryEscape(origin), &finger); e != nil {
-		return "", e
+		return "", "", e
 	}
-	issuer := ""
 	for _, l := range finger.Links {
 		if l.Rel != issuerLink {
 			continue
 		}
 		if issuer != "" && issuer != l.Href {
-			return "", ErrUnusable
+			return "", "", ErrUnusable
 		}
 		issuer = l.Href
 	}
 	at, ok := address(issuer, true)
 	if !ok {
-		return "", ErrUnusable
+		return "", "", ErrUnusable
 	}
 	var about struct {
 		Issuer string `json:"issuer"`
 		Token  string `json:"token_endpoint"`
 	}
 	if e := fetchJSON(ctx, client, strings.TrimSuffix(issuer, "/")+"/.well-known/openid-configuration", &about); e != nil {
-		return "", e
+		return "", "", e
 	}
-	token, ok := address(about.Token, true)
-	if !ok || about.Issuer != issuer || token.Host != at.Host || len(token.Path) < 2 {
-		return "", ErrUnusable
+	to, ok := address(about.Token, true)
+	if !ok || about.Issuer != issuer || to.Host != at.Host || len(to.Path) < 2 {
+		return "", "", ErrUnusable
 	}
-	return about.Token, nil
+	return issuer, about.Token, nil
 }
 
 // Shares lists the folders that were shared with an account, and nothing in
-// them. ErrSignIn means that the account or its secret is refused.
-func Shares(ctx context.Context, origin string, s SignIn, roots *x509.CertPool) ([]Share, error) {
-	// The space is not known yet. This reader opens one fixed address only.
+// them. called is the name that people see for it in Drive; not checked either.
+// ErrSignIn means that the account or its secret is refused.
+func Shares(ctx context.Context, origin string, s SignIn, roots *x509.CertPool) (called string, out []Share, err error) {
+	// The space is not known yet. This reader opens two fixed addresses only.
 	b, e := New(Config{Origin: origin, SpaceID: "none", Whole: true, SignIn: &s, RootCAs: roots})
 	if e != nil {
-		return nil, ErrUnusable
+		return "", nil, ErrUnusable
+	}
+	// Drive makes the account when it signs in for the first time.
+	about, e := b.open(ctx, aboutMe)
+	if e != nil {
+		return "", nil, e
+	}
+	defer about.Body.Close()
+	var me struct {
+		Name string `json:"displayName"`
+	}
+	if e = decode(about.Body, &me); e != nil {
+		return "", nil, e
 	}
 	resp, e := b.open(ctx, sharedWithMe)
 	if e != nil {
-		return nil, e
+		return "", nil, e
 	}
 	defer resp.Body.Close()
 	type who struct {
@@ -164,9 +177,8 @@ func Shares(ctx context.Context, origin string, s SignIn, roots *x509.CertPool) 
 		} `json:"value"`
 	}
 	if e = decode(resp.Body, &list); e != nil {
-		return nil, e
+		return "", nil, e
 	}
-	var out []Share
 	for _, v := range list.Value {
 		x := v.Item
 		if x.Folder == nil || !spaceOK(x.Parent.Space) || !nodeOK(x.Parent.Space, x.ID) {
@@ -183,8 +195,8 @@ func Shares(ctx context.Context, origin string, s SignIn, roots *x509.CertPool) 
 			}
 		}
 		if out = append(out, f); len(out) > maxShares {
-			return nil, ErrUnusable
+			return "", nil, ErrUnusable
 		}
 	}
-	return out, nil
+	return me.Name, out, nil
 }
