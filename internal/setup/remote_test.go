@@ -4,7 +4,12 @@ package setup
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"io/fs"
 	"os"
@@ -115,6 +120,36 @@ func TestConnect(t *testing.T) {
 	}
 	if _, e := f.Disconnect(context.Background()); e == nil || !strings.Contains(e.Error(), "not connected") {
 		t.Fatal(e)
+	}
+}
+
+// With a key, the plan says so, and the job can read what was written.
+func TestConnectWithAKey(t *testing.T) {
+	f := newFake(t)
+	f.install()
+	r := drive1
+	r.SignIn, r.Issuer = "https://id.example.test/realms/x/token", "https://id.example.test/realms/x"
+	text, e := f.PlanConnect(r, "Trips")
+	if e != nil || !strings.Contains(text, "The key is kept in") || !strings.Contains(text, `one folder, "Trips"`) {
+		t.Fatal(text, e)
+	}
+	if text, _ = f.PlanConnect(drive1, ""); !strings.Contains(text, "The secret is kept in") {
+		t.Fatal(text)
+	}
+	k, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	raw, _ := x509.MarshalPKCS8PrivateKey(k)
+	key := strings.TrimSpace(string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: raw})))
+	f.finds(lab.FetchOK, "", time.Now())
+	if _, e = f.Connect(context.Background(), r, key); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = lab.LoadRemote(f.at(driveConf), f.at(driveSecret)); e != nil {
+		t.Fatal(e)
+	}
+	for p, text := range f.contents() {
+		if strings.Contains(text, key[40:80]) != (p == driveSecret) {
+			t.Error("the key is in", p)
+		}
 	}
 }
 

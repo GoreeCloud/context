@@ -5,6 +5,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
 	"encoding/pem"
 	"errors"
 	"fmt"
@@ -70,11 +74,14 @@ func startDrive(t *testing.T) (s *httptest.Server, ca string, list *string) {
 		case "/x/.well-known/openid-configuration":
 			fmt.Fprintf(w, `{"issuer":"%s/x","token_endpoint":"%s/x/token"}`, s.URL, s.URL)
 		case "/x/token":
-			if u, p, _ := r.BasicAuth(); u != "context-reader" || p != typedSecret {
+			_ = r.ParseForm()
+			if u, p, basic := r.BasicAuth(); !(u == "context-reader" && p == typedSecret) && (basic || r.Form.Get("client_id") != "key-reader" || strings.Count(r.Form.Get("client_assertion"), ".") != 2) {
 				w.WriteHeader(http.StatusUnauthorized)
 				return
 			}
 			fmt.Fprint(w, `{"access_token":"a-made-up-token-of-a-minute","expires_in":60,"token_type":"Bearer"}`)
+		case "/graph/v1.0/me":
+			fmt.Fprint(w, `{"displayName":"Con\u001btext"}`)
 		case "/graph/v1beta1/me/drive/sharedWithMe":
 			fmt.Fprintf(w, `{"value":[%s]}`, *list)
 		default:
@@ -115,10 +122,10 @@ func TestGuidedConnection(t *testing.T) {
 		}
 	}
 	// The address as a browser shows it, with a page behind it.
-	if e := call(&person{lines: []string{"  " + at + "/files/spaces?x=1 ", "context-reader", typedSecret, "1", "yes"}}); e != nil {
+	if e := call(&person{lines: []string{"  " + at + "/files/spaces?x=1 ", "context-reader", "", typedSecret, "1", "yes"}}); e != nil {
 		t.Fatal(e, notes.String())
 	}
-	says("never writes", "signs in with "+strings.TrimPrefix(at, "https://")+". The secret goes there and nowhere else", "Name of the account", "shared with context-reader", " 1  Trips, from Ada\n", `PLAN "Trips"`, "Type yes to connect it", "CONNECTED")
+	says("never writes", "signs in with "+strings.TrimPrefix(at, "https://")+". If you do not know", "A secret goes there and nowhere else. A key never leaves this machine", "Name of the account", `shared with "Con<U+001B>text"`, " 1  Trips, from Ada\n", `PLAN "Trips"`, "Type yes to connect it", "CONNECTED")
 	if d.got == nil || d.secret != typedSecret || d.got.Drive != at || d.got.SignIn != at+"/x/token" || d.got.Client != "context-reader" || d.got.Space != "a$b" || d.got.Folder != "a$b!1" || d.got.Version != 1 || d.got.CA == "" {
 		t.Fatalf("%+v", d.got)
 	}
@@ -133,10 +140,10 @@ func TestGuidedConnection(t *testing.T) {
 	}
 	// Without a clear yes, nothing happens.
 	for _, answer := range []string{"", "y", "no", "yes please"} {
-		stops(answer, "nothing was changed", at, "context-reader", typedSecret, "1", answer)
+		stops(answer, "nothing was changed", at, "context-reader", "", typedSecret, "1", answer)
 	}
-	for n := range 4 {
-		stops("the terminal closed", "nothing was changed", []string{at, "context-reader", typedSecret, "1"}[:n]...)
+	for n := range 5 {
+		stops("the terminal closed", "nothing was changed", []string{at, "context-reader", "", typedSecret, "1"}[:n]...)
 	}
 	// Three wrong answers end it. One is forgiven.
 	stops("nobody there", "nothing usable answers there", "", "http://drive.example.test", "https://127.0.0.1:1", at)
@@ -145,20 +152,20 @@ func TestGuidedConnection(t *testing.T) {
 	other.StartTLS()
 	defer other.Close()
 	stops("no Drive", "it is not a GoreeCloud Drive", other.URL, other.URL, other.URL, at)
-	stops("wrong secret", "are refused", at, "context-reader", strings.Repeat("x", 40), "someone-else", typedSecret, "context-reader", "x"+typedSecret, "context-reader", typedSecret, "1", "yes")
-	stops("wrong form", "does not have the right form", at, "a b", typedSecret, "context-reader", "short", "", typedSecret)
-	if e := call(&person{lines: []string{"not an address", at, "context-reader", "short", "context-reader", typedSecret, "0", "2", "x", "1", "yes"}}); e != nil || d.got == nil {
+	stops("wrong secret", "this account is refused", at, "context-reader", "", strings.Repeat("x", 40), "someone-else", "", typedSecret, "context-reader", "", "x"+typedSecret, "context-reader", "", typedSecret, "1", "yes")
+	stops("wrong form", "does not have the right form", at, "a b", "", typedSecret, "context-reader", "", "short", "", "", typedSecret)
+	if e := call(&person{lines: []string{"not an address", at, "context-reader", "", "short", "context-reader", "", typedSecret, "0", "2", "x", "1", "yes"}}); e != nil || d.got == nil {
 		t.Fatal(e, notes.String())
 	}
 	says("Try again", "signs in with", "Try again", "not a number from the list", "not a number from the list", "not a number from the list", "CONNECTED")
 
 	// A share that allows more is refused, until its owner changes it.
 	*list = strings.Replace(tripsOnly, "b1e2218d", "fb6c3e19", 1)
-	stops("more than viewing", "nothing was changed", at, "context-reader", typedSecret, "1", "", "1", "")
+	stops("more than viewing", "nothing was changed", at, "context-reader", "", typedSecret, "1", "", "1", "")
 	says("(allows more than viewing)", "could also change your files", "(allows more than viewing)", "could also change your files")
 	// The sixth question is asked after the owner changed the share.
-	if e := call(&person{lines: []string{at, "context-reader", typedSecret, "1", "", "1", "yes"}, next: func(n int) {
-		if n == 5 {
+	if e := call(&person{lines: []string{at, "context-reader", "", typedSecret, "1", "", "1", "yes"}, next: func(n int) {
+		if n == 6 {
 			*list = tripsOnly
 		}
 	}}); e != nil || d.got == nil {
@@ -166,17 +173,17 @@ func TestGuidedConnection(t *testing.T) {
 	}
 	// Nothing is shared yet.
 	*list = ""
-	if e := call(&person{lines: []string{at, "context-reader", typedSecret, "", "1", "yes"}, next: func(n int) {
-		if n == 4 {
+	if e := call(&person{lines: []string{at, "context-reader", "", typedSecret, "", "1", "yes"}, next: func(n int) {
+		if n == 5 {
 			*list = tripsOnly
 		}
 	}}); e != nil || d.got == nil {
 		t.Fatal(e, notes.String())
 	}
-	says("no folder is shared with context-reader yet", "Press Enter to look again", " 1  Trips", "CONNECTED")
+	says("no folder is shared with this account yet", `called "Con<U+001B>text"`, "Press Enter to look again", " 1  Trips", "CONNECTED")
 	// Names cannot control the terminal.
 	*list = strings.Replace(strings.Replace(tripsOnly, "Trips", `Tr\u001b[2Jips`, 1), "Ada", `A\u202eda`, 1)
-	if e := call(&person{lines: []string{at, "context-reader", typedSecret, "1", "no"}}); e == nil {
+	if e := call(&person{lines: []string{at, "context-reader", "", typedSecret, "1", "no"}}); e == nil {
 		t.Fatal("went on")
 	}
 	says("Tr<U+001B>[2Jips, from A<U+202E>da")
@@ -203,6 +210,79 @@ func TestGuidedConnection(t *testing.T) {
 	}
 }
 
+// keyFile writes a made-up key that only this account can read.
+func keyFile(t *testing.T) (name, key string) {
+	t.Helper()
+	k, e := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	raw, e := x509.MarshalPKCS8PrivateKey(k)
+	if e != nil {
+		t.Fatal(e)
+	}
+	key = string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: raw}))
+	name = filepath.Join(t.TempDir(), "context.key")
+	if e = os.WriteFile(name, []byte(key), 0600); e != nil {
+		t.Fatal(e)
+	}
+	return name, strings.TrimSpace(key)
+}
+
+func TestGuidedConnectionWithAKey(t *testing.T) {
+	drive, ca, _ := startDrive(t)
+	name, key := keyFile(t)
+	var notes bytes.Buffer
+	d := &desk{}
+	if e := connect(context.Background(), d, &person{lines: []string{drive.URL, "key-reader", name + "-none", "key-reader", " " + name + " ", "1", "yes"}}, &notes, ca); e != nil {
+		t.Fatal(e, notes.String())
+	}
+	if d.got == nil || d.got.Issuer != drive.URL+"/x" || d.secret != key || strings.Contains(notes.String(), key[40:80]) {
+		t.Fatalf("%+v", d.got)
+	}
+	if _, e := d.got.Open(d.secret); e != nil {
+		t.Fatal(e)
+	}
+	for _, want := range []string{"The key file cannot be opened", "CONNECTED", "Delete " + name} {
+		if !strings.Contains(notes.String(), want) {
+			t.Fatal(want, notes.String())
+		}
+	}
+	// After a key that is refused, a secret is asked for and used alone.
+	d.got = nil
+	notes.Reset()
+	if e := connect(context.Background(), d, &person{lines: []string{drive.URL, "somebody", name, "context-reader", "", typedSecret, "1", "yes"}}, &notes, ca); e != nil || d.got.Issuer != "" || d.secret != typedSecret || strings.Contains(notes.String(), "Delete") {
+		t.Fatal(e, notes.String())
+	}
+}
+
+func TestReadKey(t *testing.T) {
+	name, key := keyFile(t)
+	if got, e := readKey(name); e != nil || got != key {
+		t.Fatal(e)
+	}
+	for _, mode := range []os.FileMode{0640, 0604, 0620} {
+		if e := os.Chmod(name, mode); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := readKey(name); e == nil || !strings.Contains(e.Error(), "other people") {
+			t.Error(mode, e)
+		}
+	}
+	for what, text := range map[string]string{"empty": "", "a secret": typedSecret, "far too long": key + strings.Repeat("\n", 5000)} {
+		f := filepath.Join(t.TempDir(), "x")
+		if e := os.WriteFile(f, []byte(text), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := readKey(f); e == nil || !strings.Contains(e.Error(), "not a key") {
+			t.Error(what, e)
+		}
+	}
+	if _, e := readKey(t.TempDir()); e == nil {
+		t.Error("read a folder")
+	}
+}
+
 // The whole way on a real terminal. What a person types as the secret must not
 // come back, and the other answers must.
 func TestGuidedConnectionHidesTheSecret(t *testing.T) {
@@ -213,7 +293,7 @@ func TestGuidedConnectionHidesTheSecret(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	defer context.AfterFunc(ctx, func() { _, _ = m.WriteString("\n") })()
-	lines := []string{drive.URL, "context-reader", typedSecret, "1", "yes"}
+	lines := []string{drive.URL, "context-reader", "", typedSecret, "1", "yes"}
 	var screen strings.Builder
 	read := make(chan struct{})
 	go func() {

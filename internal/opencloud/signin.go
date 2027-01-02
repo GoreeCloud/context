@@ -11,13 +11,17 @@ import (
 )
 
 // SignIn is an account for programs at an OpenID Connect identity provider.
-// Its secret is exchanged for a token that lasts minutes (RFC 6749, 4.4). The
-// secret goes to TokenURL only, and the token to the configured server only.
-// The token is kept in memory and never written down.
+// It is exchanged for a token that lasts minutes (RFC 6749, 4.4). Set either
+// Secret, which goes to TokenURL only, or Key and Issuer. A key never leaves
+// this machine: it signs who asks, whom, once, and for a minute (RFC 7523). The
+// token goes to the configured server only. It is kept in memory and never
+// written down.
 type SignIn struct {
 	TokenURL string // Exactly https://host/path. No query.
 	ClientID string
 	Secret   string
+	Key      string // A P-256 key as PEM, PKCS #8.
+	Issuer   string // The name of the provider, on the same host as TokenURL.
 }
 
 const (
@@ -26,13 +30,17 @@ const (
 	signInForm     = "grant_type=client_credentials&scope=openid"
 	maxTokenAnswer = 64 * 1024
 	maxTokenLife   = time.Hour
+	proofLife      = 55 * time.Second
 )
 
 // tokens hands out the present token, and asks for a new one shortly before
 // it ends. One caller asks at a time.
 type tokens struct {
-	client    *http.Client
-	url       string
+	client *http.Client
+	url    string
+	// form is what is sent. A closure keeps the credential out of formatted or
+	// logged values. authorize is nil with a key.
+	form      func() (string, error)
 	authorize func(*http.Request)
 	now       func() time.Time
 	turn      chan struct{} // Holds one value while nobody uses the fields below.
@@ -54,11 +62,32 @@ func plain(s string, min, max int, extra string) bool {
 
 func newTokens(s SignIn, client *http.Client, now func() time.Time) (*tokens, error) {
 	u, err := url.Parse(s.TokenURL)
-	if err != nil || u.Hostname() == "" || len(u.Path) < 2 || s.TokenURL != "https://"+u.Host+u.EscapedPath() || !plain(s.ClientID, 1, 128, "._-") || len(s.Secret) < 32 || !credentialOK(s.Secret, false) {
+	if err != nil || u.Hostname() == "" || len(u.Path) < 2 || s.TokenURL != "https://"+u.Host+u.EscapedPath() || !plain(s.ClientID, 1, 128, "._-") {
 		return nil, ErrUnavailable
 	}
-	id, secret := s.ClientID, url.QueryEscape(s.Secret)
-	t := &tokens{client: client, url: s.TokenURL, now: now, turn: make(chan struct{}, 1), authorize: func(r *http.Request) { r.SetBasicAuth(id, secret) }}
+	t := &tokens{client: client, url: s.TokenURL, now: now, turn: make(chan struct{}, 1)}
+	switch {
+	case s.Key != "" && s.Secret == "":
+		at, ok := address(s.Issuer, true)
+		if !ok || at.Host != u.Host {
+			return nil, ErrUnavailable
+		}
+		prove, err := prover(s.Key, s.ClientID, s.Issuer)
+		if err != nil {
+			return nil, ErrUnavailable
+		}
+		client := s.ClientID
+		t.form = func() (string, error) {
+			proof, err := prove(t.now())
+			return signInForm + "&" + url.Values{"client_id": {client}, "client_assertion_type": {"urn:ietf:params:oauth:client-assertion-type:jwt-bearer"}, "client_assertion": {proof}}.Encode(), err
+		}
+	case s.Key == "" && s.Issuer == "" && len(s.Secret) >= 32 && credentialOK(s.Secret, false):
+		id, secret := s.ClientID, url.QueryEscape(s.Secret)
+		t.authorize = func(r *http.Request) { r.SetBasicAuth(id, secret) }
+		t.form = func() (string, error) { return signInForm, nil }
+	default:
+		return nil, ErrUnavailable
+	}
 	t.turn <- struct{}{}
 	return t, nil
 }
@@ -88,11 +117,17 @@ func (t *tokens) get(ctx context.Context, refused string) (token string, fresh b
 
 func (t *tokens) ask(ctx context.Context) (string, time.Duration, error) {
 	fail := func() (string, time.Duration, error) { return "", 0, ErrUnavailable }
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, strings.NewReader(signInForm))
+	form, err := t.form()
 	if err != nil {
 		return fail()
 	}
-	t.authorize(req)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, t.url, strings.NewReader(form))
+	if err != nil {
+		return fail()
+	}
+	if t.authorize != nil {
+		t.authorize(req)
+	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Accept-Encoding", "identity")

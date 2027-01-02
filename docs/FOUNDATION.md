@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.26 | Edition: 0.1.0 development | Last edited: 2027-01-02T00:53:39+00:00
+Document revision: rev.27 | Edition: 0.1.0 development | Last edited: 2027-01-02T01:40:29+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -440,9 +440,20 @@ Limits:
 `gc-context connect` asks a person for three things and finds the rest. The service never does any of this; it still opens one folder and lists nothing.
 
 1. **The sign-in address.** Drive names its identity provider at `/.well-known/webfinger`. The provider then has to confirm exactly that name at `/.well-known/openid-configuration`, and its token address has to be on its own host. No credential is sent for this. The host is shown before anyone types the secret.
-2. **The folders.** With a token, one request lists what is shared with the account: `/graph/v1beta1/me/drive/sharedWithMe`. Only folders with a valid ID in their own space are offered.
+2. **The folders.** With a token, one request asks for the name that people see for the account in Drive (`/graph/v1.0/me`), and one lists what is shared with it (`/graph/v1beta1/me/drive/sharedWithMe`). Only folders with a valid ID in their own space are offered.
 3. **Viewing only.** The roles that allow looking and nothing else are known by their IDs. Every other role counts as more than viewing, also one that this version does not know, and single rights. Such a folder is not accepted. Context never writes, but the share is the limit that holds even if Context has a fault. `lab connect` does not check this.
 
 Names come from other people, so characters that could control the terminal are spelled out. Everything else is as with `lab connect`, and both end in the same step, which undoes itself when it fails.
 
 It was tried in a real terminal on a throwaway machine, beside a throwaway Drive and a throwaway Identity with made-up accounts and files. Not covered: a real Drive, a whole Drive instead of a folder, and more than 99 shared folders.
+
+## Sign in to Drive with a key (Linux lab)
+
+An account for programs can have a key instead of a secret. GoreeCloud Identity accepts nothing else. A secret is sent each time; a key never leaves the machine.
+
+- **The proof** is a JSON Web Token, signed with ES256 on the curve P-256, as RFC 7523 describes for signing in as a client. It says who asks, and for which provider, and counts for 55 seconds. Each has its own random number of 24 bytes, so the provider can refuse it a second time. The header names the key by the digest of its public half (RFC 7638).
+- **Only the Go standard library** does the cryptography. Other kinds of keys are refused.
+- **The name of the provider** is part of the proof, so a proof for one is worth nothing at another. It is saved with the connection and has to be on the host of the token address.
+- **The key file** has to belong to one person: a file that others can read is refused. After connecting, the key is kept in the same place as a secret, readable by an administrator only, and handed to the one job that needs it.
+
+An earlier version does not understand a connection with a key. Before you go back to one, disconnect.

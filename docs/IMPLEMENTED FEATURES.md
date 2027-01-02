@@ -2,7 +2,7 @@
 
 No production software functionality is verified. The repository was initialized with a README and Apache-2.0 LICENSE; this documentation change establishes planning only. No server, connector, compiler, CLI, MCP endpoint, user interface, deployment or performance result is claimed. Future entries must identify exact revision, platform, test and limitations.
 
-Document revision: rev.26 | Edition: 0.1.0 planning | Last edited: 2027-01-02T00:53:39+00:00
+Document revision: rev.27 | Edition: 0.1.0 planning | Last edited: 2027-01-02T01:40:29+00:00
 
 Development branch: offline Go compiler and fixture CLI, exact required pins, workspace/project and source filtering, external allow flags, deterministic ordering and byte budget. VPS Go 1.27.5 vet/build and all fixture tests passed; compiler coverage 85.0%, CLI 78.9%. No live authorization or model tokens measured.
 
@@ -47,3 +47,5 @@ Files from GoreeCloud Drive in the lab, on systemd: one connection, read only, a
 Long documents of rules in the lab, up to 1 MB: sections that the owner names always go along, the others when they match the question, each of them whole. The answer says how much it leaves out. It matches words, not meanings.
 
 A guided connection to GoreeCloud Drive in the lab: `connect` asks for the address, the account and its secret, and lets a person choose among the shared folders. Tested only on throwaway machines.
+
+Signing in to GoreeCloud Drive with a key in the lab. Tested only on throwaway machines.

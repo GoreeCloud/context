@@ -272,6 +272,8 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 		f.StringVar(&r.Client, "account", "", "name of the account for programs in Identity")
 		f.StringVar(&r.Folder, "folder", "", "ID of the one folder that is shared with it")
 		f.StringVar(&r.Space, "whole-drive", "", "instead of -folder: ID of a Drive that Context may read completely")
+		keyFile := f.String("key", "", "file with the key of the account, if it has a key instead of a secret")
+		f.StringVar(&r.Issuer, "issuer", "", "with -key: name of the identity provider, for example https://id.example.org/realms/home")
 		ca := f.String("ca", "", "file with your own certificate authority, if you use one")
 		plan := f.Bool("plan", false, "only show what would be made")
 		yes := f.Bool("yes", false, "for scripts: do not ask, and read the secret from the input")
@@ -291,8 +293,18 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 			}
 			r.CA = string(raw)
 		}
+		if (*keyFile == "") != (r.Issuer == "") {
+			return errors.New("use -key and -issuer together")
+		}
 		// Everything but the secret is checked before anyone types it.
-		if _, e := r.Open(strings.Repeat("x", 32)); e != nil {
+		secret := strings.Repeat("x", 32)
+		if *keyFile != "" {
+			var e error
+			if secret, e = readKey(*keyFile); e != nil {
+				return e
+			}
+		}
+		if _, e := r.Open(secret); e != nil {
 			return e
 		}
 		m, e := setup.Real()
@@ -312,15 +324,16 @@ func labCommand(args []string, in io.Reader, out, notes io.Writer) error {
 				return e
 			}
 		}
-		secret, e := askSecret(ctx, in, notes, !*yes)
-		if e != nil {
-			return e
+		if *keyFile == "" {
+			if secret, e = askSecret(ctx, in, notes, !*yes); e != nil {
+				return e
+			}
 		}
 		text, e := m.Connect(ctx, r, secret)
 		if e != nil {
 			return e
 		}
-		_, e = io.WriteString(out, text)
+		_, e = io.WriteString(out, text+keyNote(*keyFile))
 		return e
 	case "disconnect":
 		yes := f.Bool("yes", false, "for scripts: do not ask")

@@ -61,7 +61,7 @@ Context can read files from GoreeCloud Drive too. It never writes there.
 1. In Identity, make an account for programs, only for Context.
 2. In Drive, share one folder with it, for viewing only.
 3. Connect, step by step. You need the address of your Drive, the name of the
-   account and its secret:
+   account, and its key or secret:
    sudo gc-context connect
 4. List files in /etc/gc-context/policy.json with a path that starts with
    "drive/", for example "drive/Trips/Oslo.md". Then approve them:
