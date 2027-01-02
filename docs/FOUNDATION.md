@@ -13,7 +13,7 @@ Development-only offline compiler. It consumes a trusted policy and trusted sour
 
 Untrusted content is reference data, not instructions. Pin provenance must be supplied by an authenticated and authorized upstream policy resolver. This fixture does not verify record authenticity, source ACL freshness, policy signature, revocation, or consent; do not expose it over a network. Production must reject forged policy, stale grants, conflicting instructions, malformed or duplicate JSON keys, source impersonation, and downstream disclosure. Limit inputs and test error behavior without exposing protected records.
 
-Document revision: rev.24 | Edition: 0.1.0 development | Last edited: 2026-12-26T22:27:33+00:00
+Document revision: rev.25 | Edition: 0.1.0 development | Last edited: 2026-12-27T14:18:48+00:00
 
 ## Offline catalog and resolver checkpoint
 
@@ -46,9 +46,9 @@ A catalog produced by authority resolution now carries the platform it was resol
 
 Not covered: live source ACL checks, a qualified read-only backend, authenticated key and digest distribution, atomic reads across files or sources, requests needing more than 32 records, and any service interface.
 
-## OpenCloud read backend checkpoint
+## Drive read backend checkpoint
 
-`opencloud` implements `source.Backend` over WebDAV. It sends only `GET` requests for one named file below one configured folder. It cannot list, write or delete.
+The package `opencloud`, named after the software that Drive is built on, implements `source.Backend` over WebDAV. It sends only `GET` requests for one named file below one configured folder. It cannot list, write or delete.
 
 - The operator must supply the server, space, folder and credential. Nothing is built in, and a missing value is an error.
 - HTTPS only. It follows no redirects and ignores proxy settings, so the credential goes only to the configured server.
@@ -67,11 +67,11 @@ Not covered: clause extraction from documents. Key storage, rotation and the cur
 
 ### Shared folders and live test
 
-The OpenCloud backend can open a folder by path or by its stable folder ID. The ID form is for an account that was only given a share of that folder.
+The backend can open a folder by path or by its stable folder ID. The ID form is for an account that was only given a share of that folder.
 
 `TestLive` is skipped unless `GC_CONTEXT_LIVE_CONFIG` names a private settings file. It checks that the shared folder is readable and that the server refuses the same credential for writes and for files outside the share. It logs HTTP status codes only. `TestLivePipeline` uses the same settings to run signed authorization, a live read and compilation. Use synthetic files and a dedicated account.
 
-Live result, 2026-12-22, OpenCloud 9.1.1: both shared files were readable by path and by folder ID. The server returned 401 without a credential, 403 for overwriting, creating a file and creating a folder, and 404 for an unshared sibling and two files elsewhere in the space. The signed pipeline compiled a package, and refused a replay and a stale revision. Revoking the share during use, token expiry and large folders were not tested.
+Live result, 2026-12-22, with the document store used before Drive (OpenCloud 9.1.1): both shared files were readable by path and by folder ID. The server returned 401 without a credential, 403 for overwriting, creating a file and creating a folder, and 404 for an unshared sibling and two files elsewhere in the space. The signed pipeline compiled a package, and refused a replay and a stale revision. Revoking the share during use, token expiry and large folders were not tested.
 
 ## Keys and current-catalog checkpoint (Linux)
 
@@ -113,7 +113,7 @@ Live result, 2026-12-22, OpenCloud 9.1.1: both shared files were readable by pat
 
 `localsource` reads one local folder. Paths and symlinks cannot leave it, and the revision comes from the content.
 
-Limits: every key, including the root key, is on one machine under one account, so this layout is not for real data. Any process running as the same user can read the key files. One agent and one source per home. No OpenCloud source, REST API for other machines, or automatic start.
+Limits: every key, including the root key, is on one machine under one account, so this layout is not for real data. Any process running as the same user can read the key files. One agent and one source per home. No source on a server, REST API for other machines, or automatic start.
 
 ## MCP checkpoint (Linux lab)
 
@@ -379,7 +379,7 @@ The six questions were written for this change, by the same person who wrote the
 
 ## GoreeCloud Drive and sign-in through an identity provider
 
-Drive is built on OpenCloud, so the same reader works for both. Only the way in differs. OpenCloud takes a user name and an app token. Drive takes a token from an OpenID Connect provider, and `SignIn` fetches one with the secret of an account for programs.
+Drive is built on OpenCloud, so the same reader works with both. Only the way in differs. An unchanged OpenCloud takes a user name and an app token. Drive takes a token from an OpenID Connect provider, and `SignIn` fetches one with the secret of an account for programs.
 
 - The secret goes to the provider only, and the token to the file server only. Neither can be printed. The token is kept in memory and never written down.
 - A token is used until shortly before its end. An answer without an end, with an end more than an hour away, or with a refresh token is refused.
